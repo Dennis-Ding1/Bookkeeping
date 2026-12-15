@@ -6,3 +6,11 @@ android/.gradle/
 android/local.properties
 *.apk
 .claude/
+
+# personal backups / converted data
+*.zip
+*.bak
+shark-import*.json
+android/keystore.properties
+*.jks
+*.keystore

@@ -1,17 +1,23 @@
 # Bookkeeping
 
-A simple Android expense tracker for two people. See at a glance how much each person spent this month.
+A simple Android expense tracker with two books: a **couple book** that shows how much each person spent this month, and a **personal book** for your own expenses and income.
 
 ## Features
 
+- **Two books, one app**: switch between 个人 (personal) and 双人 (couple) at the top of the home and stats pages
+- **Personal book**: record expenses and income, see the monthly balance, filter by expense / income
+- **Couple expenses flow into the personal book**: anything recorded as "I paid" in the couple book also shows up as a personal expense (can be turned off in settings). It is a live view, not a copy, so edits and deletions stay in sync and nothing is counted twice
 - **Two big buttons**: tap "I paid" or "They paid" and the expense is recorded under that person
 - **CAD first, RMB supported**: RMB expenses are converted to CAD for totals (default rate 1 : 4.8, adjustable)
 - **Cash withdrawals count as spending**: record a withdrawal under whoever took the cash out; later cash purchases don't need to be logged
 - **Date picker**: a swipeable day strip that keeps loading earlier days, plus a calendar for any date
-- **Category library**: 47 built-in categories; pick your favorites for the quick bar, or add custom ones with your own emoji
-- **Charts**: monthly trend, cumulative spending for the month, and category breakdown, split by person
-- **Recurring expenses**: monthly bills like internet or rent are recorded automatically on their due day
-- **Backup**: export / import JSON; imports merge by record instead of overwriting
+- **Category library**: 50 built-in expense categories (shared by both books) and 9 income categories; pick your favorites for the quick bar, or add custom ones with your own emoji
+- **Charts**: monthly trend, cumulative spending for the month, and category breakdown, split by person (couple) or by expense / income (personal)
+- **Recurring entries**: monthly bills like internet or rent, or a monthly salary, are recorded automatically on their due day, in either book
+- **Month picker**: tap the month at the top to jump to any month of any year; each cell shows how much was spent
+- **Stats by month or year**: daily bars for a month, monthly bars for a year, press and slide on the chart to read each bar, category ranking with drill-down
+- **Backup**: export / import JSON covering both books; imports merge by record instead of overwriting
+- **In-app updates**: checks GitHub Releases, downloads the new APK inside the app and opens the Android installer; records are kept
 
 ## Development
 
@@ -21,15 +27,51 @@ npm run dev      # browser preview at http://localhost:5173
 npm run build    # bundle www/app.js
 ```
 
+## Importing from 鲨鱼记账 (Shark Ledger)
+
+`scripts/import_shark.py` converts a Xiaomi phone backup of 鲨鱼记账 (`com.shark.jizhang`) into a backup file the personal book can import. It only uses the Python standard library.
+
+```bash
+py scripts/import_shark.py 20261214_210414.zip -o shark-import.json
+```
+
+The input can be the Xiaomi backup zip, the `.bak` file inside it, or an extracted `shark_account.db`. Records dated before `--cny-before` (default `2023-01-01`) are treated as RMB, later ones as CAD. Send `shark-import.json` to the phone and open it from Settings → 导入备份. Each record keeps a fixed id (`shark-<original id>`), so importing twice does not create duplicates.
+
 ## Building the APK
 
 Requires JDK 21 and the Android SDK (platform 37).
 
 ```bash
-npm run sync                       # build the web app and copy it into android/
-cd android && ./gradlew assembleDebug
-# Output: android/app/build/outputs/apk/debug/app-debug.apk
+npm run apk        # debug build: android/app/build/outputs/apk/debug/app-debug.apk
+npm run release    # signed release build: android/app/build/outputs/apk/release/app-release.apk
 ```
+
+The version lives only in `package.json`. The app shows it in Settings, and Gradle turns it into `versionName` and `versionCode` (`1.4.0` → `10400`).
+
+### Release signing
+
+Release builds are signed with a keystore described in `android/keystore.properties` (not in git):
+
+```properties
+storeFile=D:/Android/keystore/bookkeeping-release.jks
+storePassword=...
+keyAlias=bookkeeping
+keyPassword=...
+```
+
+Every update must be signed with the same key, or Android refuses to install it over the old version. Keep a backup of the keystore and its passwords.
+
+### Publishing an update
+
+1. Bump `version` in `package.json` (for example `1.5.0`)
+2. `npm run release`
+3. Create a GitHub release tagged `v1.5.0` with the APK attached:
+
+```bash
+gh release create v1.5.0 android/app/build/outputs/apk/release/app-release.apk#bookkeeping-v1.5.0.apk --title "v1.5.0" --notes "What changed"
+```
+
+Phones running the app see a red dot on the settings gear, and Settings → 版本更新 downloads and installs it.
 
 Tech stack: vanilla JavaScript, esbuild, Capacitor.
 

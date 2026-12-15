@@ -1,74 +1,111 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Share } from '@capacitor/share';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
+import { version as APP_VERSION } from '../package.json';
+
+/** 应用内更新的原生部分（android/.../ApkUpdaterPlugin.java） */
+const ApkUpdater = registerPlugin('ApkUpdater');
 
 /* ------------------------------------------------------------------ *
  * 数据模型
  *
- * records    每条是一笔支出：谁付的（payer）、金额、币种、分类、日期。
- *            金额按原币种用「分」存成整数；人民币统计时按汇率换算成加币。
- *            取现也是一笔支出（分类 cash），之后用钱包现金买东西不用再记。
- * recurring  每月固定支出规则。到了每月那一天自动生成一条记录，
- *            记录 id 由「规则 id + 月份」决定，所以不会重复生成。
+ * 两个账本：
+ *   双人账本 couple   records / recurring
+ *       每条是一笔支出：谁付的（payer）、金额、币种、分类、日期。
+ *       取现也是一笔支出（分类 cash），之后用钱包现金买东西不用再记。
+ *   个人账本 mine     mine / mineRecurring
+ *       每条是一笔支出或收入（kind: out / in），没有 payer。
+ *
+ * 双人账本里「我」付的支出，会自动出现在个人账本里（settings.syncMine）。
+ * 这是视图，不是复制：双人账本里改了、删了，个人账本跟着变，不会重复。
+ *
+ * 金额按原币种用「分」存成整数；人民币统计时按汇率换算成加币。
+ * 每月固定规则：到了每月那一天自动生成一条记录，
+ * 记录 id 由「规则 id + 月份」决定，所以不会重复生成。
  * 删除一律软删除（deleted: true），以后两部手机合并备份时不会把删掉的东西找回来。
  * ------------------------------------------------------------------ */
 
 const STORE_KEY = 'couple-ledger-v2';
 const LAST_KEY = 'couple-ledger-last';
+const BOOK_KEY = 'couple-ledger-book';
 const DEFAULT_RATE = 4.8; // 1 加币 = 4.8 人民币
 
-const CAT_LIBRARY = [
+const lib = (groups) => groups.map(([group, items]) => ({ group, items: items.map(([id, name, icon]) => ({ id, name, icon })) }));
+
+const CAT_LIBRARY = lib([
   ['餐饮', [['meal', '吃饭', '🍜'], ['breakfast', '早餐', '🥐'], ['takeout', '外卖', '🛵'], ['grocery', '买菜', '🥬'], ['snack', '零食', '🍪'], ['drink', '饮品', '🧋'], ['coffee', '咖啡', '☕'], ['fruit', '水果', '🍎'], ['alcohol', '酒水', '🍺']]],
-  ['交通', [['transport', '公交地铁', '🚇'], ['taxi', '打车', '🚕'], ['car', '加油', '⛽'], ['parking', '停车', '🅿️'], ['carcare', '养车', '🔧'], ['flight', '机票', '✈️'], ['train', '火车', '🚄']]],
+  ['交通', [['traffic', '交通', '🚗'], ['transport', '公交地铁', '🚇'], ['taxi', '打车', '🚕'], ['car', '加油', '⛽'], ['parking', '停车', '🅿️'], ['carcare', '养车', '🔧'], ['flight', '机票', '✈️'], ['train', '火车', '🚄']]],
   ['购物', [['shopping', '购物', '🛍️'], ['clothes', '衣服', '👕'], ['shoes', '鞋包', '👟'], ['digital', '数码', '📱'], ['furniture', '家居', '🛋️'], ['daily', '日用', '🧻'], ['beauty', '美妆', '💄']]],
   ['居住账单', [['housing', '房租', '🏠'], ['bills', '水电', '💡'], ['internet', '网费', '📶'], ['phone', '话费', '📞'], ['subscription', '会员订阅', '📺'], ['insurance', '保险', '🛡️']]],
   ['娱乐', [['fun', '娱乐', '🎬'], ['movie', '电影', '🍿'], ['game', '游戏', '🎮'], ['sport', '运动', '🏸'], ['gym', '健身', '💪'], ['travel', '旅行', '🧳'], ['hotel', '酒店', '🏨']]],
-  ['人情', [['gift', '礼物', '🎁'], ['redpacket', '红包', '🧧'], ['treat', '请客', '🥂'], ['family', '家人', '👪']]],
-  ['其他', [['health', '医疗', '💊'], ['pet', '宠物', '🐱'], ['study', '学习', '📚'], ['haircut', '理发', '💇'], ['express', '快递', '📦'], ['cash', '取现', '🏧'], ['other', '其他', '🔖']]],
-].map(([group, items]) => ({ group, items: items.map(([id, name, icon]) => ({ id, name, icon })) }));
-const LIB_MAP = new Map(CAT_LIBRARY.flatMap((g) => g.items).map((c) => [c.id, c]));
+  ['人情', [['gift', '礼物', '🎁'], ['redpacket', '红包', '🧧'], ['treat', '请客', '🥂'], ['family', '家人', '👪'], ['donate', '捐赠', '💝']]],
+  ['其他', [['health', '医疗', '💊'], ['pet', '宠物', '🐱'], ['study', '学习', '📚'], ['haircut', '理发', '💇'], ['express', '快递', '📦'], ['repair', '维修', '🛠️'], ['cash', '取现', '🏧'], ['other', '其他', '🔖']]],
+]);
+const INCOME_LIBRARY = lib([
+  ['工作', [['salary', '工资', '💰'], ['bonus', '奖金', '🏆'], ['parttime', '兼职', '💼'], ['reimburse', '报销', '🧾']]],
+  ['其他', [['invest', '理财', '📈'], ['refund', '退款', '↩️'], ['gift_in', '红包礼金', '🧧'], ['transfer_in', '转账', '💸'], ['other_in', '其他收入', '💵']]],
+]);
+const LIB_MAP = new Map([...CAT_LIBRARY, ...INCOME_LIBRARY].flatMap((g) => g.items).map((c) => [c.id, c]));
 const DEFAULT_QUICK = ['meal', 'takeout', 'grocery', 'drink', 'shopping', 'daily', 'transport', 'car', 'fun', 'travel', 'bills', 'gift', 'cash', 'other'];
+const DEFAULT_INCOME_QUICK = INCOME_LIBRARY.flatMap((g) => g.items).map((c) => c.id);
 const FALLBACK_CAT = { id: 'other', name: '其他', icon: '🔖' };
 
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 const SYM = { CAD: '$', CNY: '¥' };
-const COLOR = { me: '#3b7cf0', ta: '#ec5a96' };
+const COLOR = { me: '#3b7cf0', ta: '#ec5a96', out: '#ef7d3c', in: '#17a673', own: '#ef7d3c', shared: '#3b7cf0' };
+const KIND_NAME = { out: '支出', in: '收入' };
 
 function defaultState() {
   return {
-    version: 3,
-    settings: { names: { me: '我', ta: 'TA' }, rate: DEFAULT_RATE, quickCats: [...DEFAULT_QUICK], customCats: [] },
+    version: 4,
+    settings: {
+      names: { me: '我', ta: 'TA' },
+      rate: DEFAULT_RATE,
+      quickCats: [...DEFAULT_QUICK],
+      incomeQuickCats: [...DEFAULT_INCOME_QUICK],
+      customCats: [],
+      syncMine: true,
+    },
     records: [],
     recurring: [],
+    mine: [],
+    mineRecurring: [],
   };
 }
 
 const isPerson = (p) => p === 'me' || p === 'ta';
+const isKind = (k) => k === 'out' || k === 'in';
 const isMoney = (r) => Number.isInteger(r.amount) && r.amount > 0 && (r.currency === 'CAD' || r.currency === 'CNY');
+const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
+const isRuleBase = (r) => r && typeof r.id === 'string' && isMoney(r) && r.day >= 1 && r.day <= 31 && /^\d{4}-\d{2}$/.test(r.startMonth || '');
 
-function validRecord(r) {
-  return r && typeof r.id === 'string' && isMoney(r) && /^\d{4}-\d{2}-\d{2}$/.test(r.date || '') && isPerson(r.payer);
-}
+const validRecord = (r) => r && typeof r.id === 'string' && isMoney(r) && isDate(r.date) && isPerson(r.payer);
+const validRule = (r) => isRuleBase(r) && isPerson(r.payer);
+const validMine = (r) => r && typeof r.id === 'string' && isMoney(r) && isDate(r.date) && isKind(r.kind);
+const validMineRule = (r) => isRuleBase(r) && isKind(r.kind);
 
-function validRule(r) {
-  return r && typeof r.id === 'string' && isMoney(r) && isPerson(r.payer) && r.day >= 1 && r.day <= 31 && /^\d{4}-\d{2}$/.test(r.startMonth || '');
-}
+const strList = (v, fallback) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [...fallback]);
+const listOf = (v, valid) => (Array.isArray(v) ? v.filter(valid) : []);
 
 function normalize(s) {
   const d = defaultState();
   const st = s?.settings || {};
   const rate = Number(st.rate);
   return {
-    version: 3,
+    version: 4,
     settings: {
       names: { ...d.settings.names, ...(st.names || {}) },
       rate: Number.isFinite(rate) && rate > 0 ? rate : DEFAULT_RATE,
-      quickCats: Array.isArray(st.quickCats) ? st.quickCats.filter((x) => typeof x === 'string') : [...DEFAULT_QUICK],
-      customCats: Array.isArray(st.customCats) ? st.customCats.filter((c) => c && typeof c.id === 'string' && c.name) : [],
+      quickCats: strList(st.quickCats, DEFAULT_QUICK),
+      incomeQuickCats: strList(st.incomeQuickCats, DEFAULT_INCOME_QUICK),
+      customCats: listOf(st.customCats, (c) => c && typeof c.id === 'string' && c.name),
+      syncMine: st.syncMine !== false,
     },
-    records: Array.isArray(s?.records) ? s.records.filter(validRecord) : [],
-    recurring: Array.isArray(s?.recurring) ? s.recurring.filter(validRule) : [],
+    records: listOf(s?.records, validRecord),
+    recurring: listOf(s?.recurring, validRule),
+    mine: listOf(s?.mine, validMine),
+    mineRecurring: listOf(s?.mineRecurring, validMineRule),
   };
 }
 
@@ -84,6 +121,12 @@ function load() {
 
 let state = load();
 const save = () => localStorage.setItem(STORE_KEY, JSON.stringify(state));
+
+/** 每个账本的记录和每月固定规则 */
+const BOOK = {
+  couple: { records: () => state.records, rules: () => state.recurring },
+  mine: { records: () => state.mine, rules: () => state.mineRecurring },
+};
 
 function loadLast() {
   try {
@@ -107,6 +150,18 @@ const esc = (s) =>
 const nm = (p) => esc(state.settings.names[p] || (p === 'me' ? '我' : 'TA'));
 const $ = (sel) => document.querySelector(sel);
 
+/** 图表图例、提示里的系列名 */
+function seriesName(key) {
+  if (isPerson(key)) return nm(key);
+  return { out: '支出', in: '收入', own: '自己记的', shared: '双人账本' }[key] || key;
+}
+
+/* 分类：支出（out）和收入（in）各有一套分类库、快捷栏 */
+const libraryOf = (kind) => (kind === 'in' ? INCOME_LIBRARY : CAT_LIBRARY);
+const quickOf = (kind) => (kind === 'in' ? state.settings.incomeQuickCats : state.settings.quickCats);
+const customsOf = (kind) => state.settings.customCats.filter((c) => !c.hidden && (c.kind === 'in') === (kind === 'in'));
+const catKindOf = (id) => (INCOME_LIBRARY.some((g) => g.items.some((c) => c.id === id)) || state.settings.customCats.some((c) => c.id === id && c.kind === 'in') ? 'in' : 'out');
+
 function catOf(id) {
   return LIB_MAP.get(id) || state.settings.customCats.find((c) => c.id === id) || FALLBACK_CAT;
 }
@@ -115,6 +170,7 @@ function money(cents, cur = 'CAD') {
   const s = (Math.abs(cents) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return `${cents < 0 ? '-' : ''}${SYM[cur]}${s}`;
 }
+const signed = (cents) => (cents > 0 ? '+' : '') + money(cents);
 
 /** 整数金额（图表、标签用） */
 function moneyShort(cents) {
@@ -197,15 +253,16 @@ function firstGrapheme(s) {
 }
 
 /* ------------------------------------------------------------------ *
- * 每月固定支出：补齐到今天为止该生成的记录
+ * 每月固定：补齐到今天为止该生成的记录（两个账本都补）
  * ------------------------------------------------------------------ */
 
-function runRecurring() {
+function fillRules(book) {
+  const records = BOOK[book].records();
   const t = today();
   const cur = thisMonth();
-  const ids = new Set(state.records.map((r) => r.id));
+  const ids = new Set(records.map((r) => r.id));
   let added = 0;
-  for (const rule of state.recurring) {
+  for (const rule of BOOK[book].rules()) {
     if (rule.deleted) continue;
     for (let m = rule.startMonth, guard = 0; m <= cur && guard < 240; m = monthShift(m, 1), guard++) {
       const date = `${m}-${pad(Math.min(rule.day, daysInMonth(m)))}`;
@@ -213,13 +270,13 @@ function runRecurring() {
       const id = `rec-${rule.id}-${m}`;
       if (ids.has(id)) continue;
       const now = Date.now();
-      state.records.push({
+      records.push({
         id,
         recurringId: rule.id,
         date,
         amount: rule.amount,
         currency: rule.currency,
-        payer: rule.payer,
+        ...(book === 'mine' ? { kind: rule.kind } : { payer: rule.payer }),
         category: rule.category,
         note: rule.note || '',
         createdAt: now,
@@ -229,6 +286,11 @@ function runRecurring() {
       added++;
     }
   }
+  return added;
+}
+
+function runRecurring() {
+  const added = fillRules('couple') + fillRules('mine');
   if (added) save();
   return added;
 }
@@ -238,57 +300,146 @@ function runRecurring() {
  * ------------------------------------------------------------------ */
 
 const PARENT = { stats: 'home', settings: 'home', cats: 'settings', recurring: 'settings' };
-const ui = { page: 'home', month: thisMonth(), filter: null, draft: null, trendN: 6 };
+const ui = {
+  page: 'home',
+  book: localStorage.getItem(BOOK_KEY) === 'mine' ? 'mine' : 'couple',
+  month: thisMonth(),
+  filter: null,
+  draft: null,
+  picker: null, // 首页选月份的弹层：{ year }
+  // 统计页自己的时间段，和首页月份无关
+  stat: { unit: 'month', month: thisMonth(), year: today().slice(0, 4), kind: 'out', sel: null, openCat: null },
+  catKind: 'out',
+  ruleBook: 'couple',
+};
 const live = () => state.records.filter((r) => !r.deleted);
 const inMonth = (r) => ui.month === 'all' || r.date.slice(0, 7) === ui.month;
+
+/** 个人账本看到的全部记录：自己记的 + 双人账本里我付的 */
+function mineView() {
+  const own = state.mine.filter((r) => !r.deleted);
+  if (!state.settings.syncMine) return own;
+  const shared = state.records.filter((r) => !r.deleted && r.payer === 'me').map((r) => ({ ...r, kind: 'out', fromCouple: true }));
+  return own.concat(shared);
+}
 
 function render() {
   renderTopbar();
   const pages = { home: renderHome, stats: renderStats, settings: renderSettings, cats: renderCats, recurring: renderRecurring };
   $('#view').innerHTML = pages[ui.page]();
-  $('#tabbar').innerHTML =
-    ui.page === 'home'
-      ? `<button class="big-btn me" data-action="new" data-payer="me">${nm('me')}付了</button>
-         <button class="big-btn ta" data-action="new" data-payer="ta">${nm('ta')}付了</button>`
-      : '';
+  let bar = '';
+  if (ui.page === 'home') {
+    bar =
+      ui.book === 'mine'
+        ? `<button class="big-btn out" data-action="new" data-book="mine" data-who="out">记支出</button>
+           <button class="big-btn in" data-action="new" data-book="mine" data-who="in">记收入</button>`
+        : `<button class="big-btn me" data-action="new" data-book="couple" data-who="me">${nm('me')}付了</button>
+           <button class="big-btn ta" data-action="new" data-book="couple" data-who="ta">${nm('ta')}付了</button>`;
+  }
+  $('#tabbar').innerHTML = bar;
+  centerStrip('period-strip');
 }
 
 function go(page) {
+  if (page === 'recurring' && ui.page !== 'recurring') ui.ruleBook = ui.book;
+  if (page === 'cats' && ui.page !== 'cats') ui.catKind = 'out';
   ui.page = page;
   render();
   window.scrollTo(0, 0);
 }
 
-function monthNav() {
-  const isAll = ui.month === 'all';
-  return `<div class="month-nav">
-      <button class="icon-btn" data-action="month" data-delta="-1" ${isAll ? 'disabled' : ''} aria-label="上个月">‹</button>
-      <button class="month-label" data-action="month-toggle">${monthLabel(ui.month)}</button>
-      <button class="icon-btn" data-action="month" data-delta="1" ${isAll || ui.month >= thisMonth() ? 'disabled' : ''} aria-label="下个月">›</button>
+/** 首页顶部的月份：点一下弹出选月份 */
+function monthTitle() {
+  const label = ui.month === 'all' ? '全部记录' : monthLabel(ui.month);
+  return `<button class="month-label" data-action="picker">${label}${ICON_DOWN}</button>`;
+}
+
+/* 选月份弹层：上面一排年份，下面 12 个月，每格写着那个月花了多少，颜色越深花得越多 */
+function pickerHtml() {
+  const recs = ui.book === 'mine' ? mineView().filter((r) => r.kind === 'out') : live();
+  const first = firstMonthOf(bookRecs()).slice(0, 4);
+  const y = ui.picker.year;
+  const sums = Array(12).fill(0);
+  for (const r of recs) if (r.date.startsWith(y)) sums[Number(r.date.slice(5, 7)) - 1] += cad(r);
+  const max = Math.max(1, ...sums);
+  const rgb = ui.book === 'mine' ? '239,125,60' : '59,124,240';
+  let years = '';
+  for (let i = Number(first); i <= Number(thisYear()); i++) {
+    years += `<button class="pill wide ${String(i) === y ? 'on' : ''}" data-action="pick-year" data-v="${i}"><small>${String(i) === thisYear() ? '今年' : '&nbsp;'}</small><b>${i}</b><em>年</em></button>`;
+  }
+  let cells = '';
+  for (let i = 0; i < 12; i++) {
+    const m = `${y}-${pad(i + 1)}`;
+    const future = m > thisMonth();
+    const bg = sums[i] ? `background:rgba(${rgb},${(0.08 + 0.3 * (sums[i] / max)).toFixed(2)})` : '';
+    cells += `<button class="mcell ${m === ui.month ? 'on' : ''} ${m === thisMonth() ? 'now' : ''}" data-action="pick-month" data-v="${m}" ${future ? 'disabled' : ''} style="${bg}">
+      <b>${i + 1}月</b><small>${sums[i] ? moneyShort(sums[i]) : future ? '' : '—'}</small></button>`;
+  }
+  return `<div class="sheet-head"><span class="sheet-title">选择月份</span><button class="icon-btn" data-action="close" aria-label="关闭">✕</button></div>
+    <div class="sheet-body">
+      <div class="strip year-strip" id="year-strip">${years}</div>
+      <div class="month-grid">${cells}</div>
+      <div class="hint center">格子里是那个月的${ui.book === 'mine' ? '支出' : '花费'}，颜色越深花得越多</div>
+    </div>
+    <div class="sheet-actions">
+      <button class="secondary" data-action="pick-month" data-v="all">全部记录</button>
+      <button class="primary" data-action="pick-month" data-v="${thisMonth()}">回到本月</button>
     </div>`;
+}
+
+function bookSwitch() {
+  return `<div class="book-switch">${[
+    ['mine', '个人'],
+    ['couple', '双人'],
+  ]
+    .map(([b, label]) => `<button class="${ui.book === b ? 'on ' + b : ''}" data-action="book" data-b="${b}">${label}</button>`)
+    .join('')}</div>`;
 }
 
 function renderTopbar() {
   const bar = $('#topbar');
   const back = `<button class="icon-btn" data-action="back" aria-label="返回">${ICON_BACK}</button>`;
   const blank = `<span class="icon-btn ghost-slot"></span>`;
-  const titles = { settings: '设置', cats: '快捷分类', recurring: '每月固定支出' };
+  const titles = { stats: '统计', settings: '设置', cats: '快捷分类', recurring: '每月固定' };
   if (ui.page === 'home') {
-    bar.innerHTML = `<button class="icon-btn" data-action="go" data-page="stats" aria-label="统计">${ICON_CHART}</button>${monthNav()}<button class="icon-btn" data-action="go" data-page="settings" aria-label="设置">${ICON_GEAR}</button>`;
-  } else if (ui.page === 'stats') {
-    bar.innerHTML = back + monthNav() + blank;
+    bar.innerHTML = `<button class="icon-btn" data-action="go" data-page="stats" aria-label="统计">${ICON_CHART}</button>${monthTitle()}<button class="icon-btn" data-action="go" data-page="settings" aria-label="设置">${ICON_GEAR}${upd.status === 'available' ? '<i class="dot"></i>' : ''}</button>`;
   } else {
     bar.innerHTML = `${back}<div class="topbar-title">${titles[ui.page]}</div>${blank}`;
   }
 }
 
+const ICON_DOWN = `<svg class="caret" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`;
 const ICON_BACK = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>`;
 const ICON_CHART = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>`;
 const ICON_GEAR = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>`;
 
 /* ---------- 首页 ---------- */
 
+const byNewest = (a, b) => (a.date === b.date ? (b.createdAt || 0) - (a.createdAt || 0) : a.date < b.date ? 1 : -1);
+
+function dayGroups(rows) {
+  const groups = [];
+  for (const r of rows.sort(byNewest)) {
+    const g = groups[groups.length - 1];
+    if (g && g.date === r.date) g.items.push(r);
+    else groups.push({ date: r.date, items: [r] });
+  }
+  return groups;
+}
+
+/** 列表翻到底：继续往前看上个月 */
+function moreMonth() {
+  if (ui.month === 'all') return '';
+  const prev = monthShift(ui.month, -1);
+  if (prev < firstMonthOf(bookRecs())) return '';
+  return `<button class="more-month" data-action="month" data-delta="-1">继续看 ${monthLabel(prev)} ›</button>`;
+}
+
 function renderHome() {
+  return bookSwitch() + (ui.book === 'mine' ? renderMineHome() : renderCoupleHome());
+}
+
+function renderCoupleHome() {
   const recs = live().filter(inMonth);
   const paid = { me: 0, ta: 0 };
   for (const r of recs) paid[r.payer] += cad(r);
@@ -309,20 +460,8 @@ function renderHome() {
       <div class="bar"><i class="me" style="width:${total ? pm : 50}%"></i><i class="ta" style="width:${total ? 100 - pm : 50}%"></i></div>
     </section>`;
 
-  const rows = recs
-    .filter((r) => !ui.filter || r.payer === ui.filter)
-    .sort((a, b) => (a.date === b.date ? (b.createdAt || 0) - (a.createdAt || 0) : a.date < b.date ? 1 : -1));
-
-  if (!rows.length) {
-    return summary + `<div class="empty">${live().length ? '这段时间没有记录' : '点下面的按钮，记第一笔'}</div>`;
-  }
-
-  const groups = [];
-  for (const r of rows) {
-    const g = groups[groups.length - 1];
-    if (g && g.date === r.date) g.items.push(r);
-    else groups.push({ date: r.date, items: [r] });
-  }
+  const rows = recs.filter((r) => !ui.filter || r.payer === ui.filter);
+  if (!rows.length) return summary + `<div class="empty">${live().length ? '这段时间没有记录' : '点下面的按钮，记第一笔'}</div>` + moreMonth();
 
   const filterBar = ui.filter
     ? `<div class="filter-bar">只看 <b class="${ui.filter}">${nm(ui.filter)}</b> 付的 <button data-action="filter" data-p="${ui.filter}">显示全部</button></div>`
@@ -331,35 +470,107 @@ function renderHome() {
   return (
     summary +
     filterBar +
-    groups
+    dayGroups(rows)
       .map(
         (g) => `<div class="day">
         <div class="day-head"><span>${dayLabel(g.date)}</span><span>${money(g.items.reduce((a, r) => a + cad(r), 0))}</span></div>
         <div class="card list-card">${g.items.map(renderRow).join('')}</div>
       </div>`
       )
-      .join('')
+      .join('') +
+    moreMonth()
   );
 }
 
+function renderMineHome() {
+  const all = mineView();
+  const recs = all.filter(inMonth);
+  const sum = { out: 0, in: 0 };
+  const cnt = { out: 0, in: 0 };
+  let shared = 0;
+  for (const r of recs) {
+    sum[r.kind] += cad(r);
+    cnt[r.kind]++;
+    if (r.fromCouple) shared += cad(r);
+  }
+  const net = sum.in - sum.out;
+  const both = sum.out + sum.in;
+  const po = both ? (sum.out / both) * 100 : 50;
+
+  const side = (k) => `
+    <button class="side ${k} ${ui.filter === k ? 'on' : ''} ${ui.filter && ui.filter !== k ? 'dim' : ''}" data-action="filter" data-p="${k}">
+      <span class="side-name">${KIND_NAME[k]}</span>
+      <span class="side-amt">${money(sum[k])}</span>
+      <span class="side-pct">${k === 'out' && shared ? `含双人 ${money(shared)}` : cnt[k] ? `${cnt[k]} 笔` : '—'}</span>
+    </button>`;
+
+  const summary = `
+    <section class="card summary">
+      <div class="total"><span>${ui.month === 'all' ? '结余' : '这个月结余'}</span><b class="${net > 0 ? 'pos' : net < 0 ? 'neg' : ''}">${signed(net)}</b></div>
+      <div class="sides">${side('out')}${side('in')}</div>
+      <div class="bar"><i class="out" style="width:${po}%"></i><i class="in" style="width:${100 - po}%"></i></div>
+    </section>`;
+
+  const rows = recs.filter((r) => !ui.filter || r.kind === ui.filter);
+  if (!rows.length) return summary + `<div class="empty">${all.length ? '这段时间没有记录' : '点下面的按钮，记第一笔'}</div>` + moreMonth();
+
+  const filterBar = ui.filter
+    ? `<div class="filter-bar">只看 <b class="${ui.filter}">${KIND_NAME[ui.filter]}</b> <button data-action="filter" data-p="${ui.filter}">显示全部</button></div>`
+    : '';
+
+  const dayTotal = (items) => {
+    let o = 0;
+    let i = 0;
+    for (const r of items) r.kind === 'in' ? (i += cad(r)) : (o += cad(r));
+    return [i ? `<em class="in">+${money(i)}</em>` : '', o || !i ? money(o) : ''].filter(Boolean).join(' · ');
+  };
+
+  return (
+    summary +
+    filterBar +
+    dayGroups(rows)
+      .map(
+        (g) => `<div class="day">
+        <div class="day-head"><span>${dayLabel(g.date)}</span><span>${dayTotal(g.items)}</span></div>
+        <div class="card list-card">${g.items.map(renderRow).join('')}</div>
+      </div>`
+      )
+      .join('') +
+    moreMonth()
+  );
+}
+
+function amtHtml(r) {
+  const plus = r.kind === 'in' ? '+' : '';
+  const cls = r.kind === 'in' ? 'row-amt in' : 'row-amt';
+  return r.currency === 'CNY'
+    ? `<span class="${cls}">${plus}${money(r.amount, 'CNY')}<small>≈ ${money(cad(r))}</small></span>`
+    : `<span class="${cls}">${plus}${money(r.amount)}</span>`;
+}
+
+/** 明细一行。个人账本里来自双人账本的记录打上「双人」标签，点开编辑的是双人账本那条 */
 function renderRow(r) {
   const c = catOf(r.category);
   const note = r.note ? `<span class="note">${esc(r.note)}</span>` : '';
-  const amt =
-    r.currency === 'CNY'
-      ? `<span class="row-amt">${money(r.amount, 'CNY')}<small>≈ ${money(cad(r))}</small></span>`
-      : `<span class="row-amt">${money(r.amount)}</span>`;
-  return `<button class="row" data-action="edit" data-id="${esc(r.id)}">
+  const inMine = ui.book === 'mine';
+  const book = inMine && !r.fromCouple ? 'mine' : 'couple';
+  const tag = inMine ? (r.fromCouple ? '<span class="who-dot shared">双人</span>' : '') : `<span class="who-dot ${r.payer}">${nm(r.payer)}</span>`;
+  return `<button class="row" data-action="edit" data-book="${book}" data-id="${esc(r.id)}">
     <span class="row-icon">${c.icon}</span>
     <span class="row-main"><span class="row-title">${esc(c.name)}${note}</span>${r.recurringId ? '<span class="row-sub">每月固定</span>' : ''}</span>
-    <span class="who-dot ${r.payer}">${nm(r.payer)}</span>
-    ${amt}
+    ${tag}
+    ${amtHtml(r)}
   </button>`;
 }
 
-/* ---------- 统计 ---------- */
-
-const charts = {};
+/* ---------- 统计 ----------
+ *
+ * 和首页的月份无关，有自己的时间段：
+ *   [月 | 年] 切换 → 下面一排可以左右滑的月份 / 年份，点一下选中
+ *   柱状图：按月看是每天一根柱子，按年看是每月一根柱子；虚线是日均 / 月均
+ *   在图上按住左右滑，顶部数字变成那一天 / 那个月的金额（触屏友好，不用小按钮）
+ *   分类排行：点一个分类展开这段时间里的明细
+ */
 
 function niceMax(v) {
   if (v <= 0) return 10000;
@@ -368,174 +579,252 @@ function niceMax(v) {
   return 10 * e;
 }
 
-/** 折线图：labels 是横轴，series 每条 { key, name, values(分，null 表示没有) } */
-function lineChart(id, { labels, tipLabels, series, ticks }) {
-  const W = 340, H = 176, L = 44, R = 14, T = 12, B = 26;
+const legend = (keys) => `<div class="legend">${keys.map((k) => `<span><i style="background:${COLOR[k]}"></i>${seriesName(k)}</span>`).join('')}</div>`;
+
+const thisYear = () => today().slice(0, 4);
+const firstMonthOf = (recs) => recs.reduce((m, r) => (r.date.slice(0, 7) < m ? r.date.slice(0, 7) : m), thisMonth());
+/** 当前账本的全部记录（个人账本含收入），用来决定时间段能往前翻到哪 */
+const bookRecs = () => (ui.book === 'mine' ? mineView() : live());
+
+let statData = null; // 最近一次统计页的计算结果，图表选中时用
+
+function periodStrip() {
+  const s = ui.stat;
+  const recs = bookRecs();
+  const first = firstMonthOf(recs);
+  const has = new Set(recs.map((r) => r.date.slice(0, 7)));
+  const hasYear = new Set(recs.map((r) => r.date.slice(0, 4)));
+  let pills = '';
+  if (s.unit === 'year') {
+    for (let y = Number(first.slice(0, 4)); y <= Number(thisYear()); y++) {
+      pills += `<button class="pill wide ${String(y) === s.year ? 'on' : ''} ${hasYear.has(String(y)) ? '' : 'none'}" data-action="stat-period" data-v="${y}"><small>${String(y) === thisYear() ? '今年' : '&nbsp;'}</small><b>${y}</b><em>年</em></button>`;
+    }
+  } else {
+    for (let m = first; m <= thisMonth(); m = monthShift(m, 1)) {
+      const mo = Number(m.slice(5));
+      const top = m === thisMonth() ? '本月' : mo === 1 || m === first ? m.slice(0, 4) : '&nbsp;';
+      pills += `<button class="pill ${m === s.month ? 'on' : ''} ${has.has(m) ? '' : 'none'}" data-action="stat-period" data-v="${m}"><small>${top}</small><b>${mo}</b><em>月</em></button>`;
+    }
+  }
+  return `<div class="strip period-strip" id="period-strip">${pills}</div>`;
+}
+
+/** 当前时间段切成柱子：按月每天一根，按年每月一根 */
+function statBuckets() {
+  const s = ui.stat;
+  if (s.unit === 'year') {
+    const y = s.year;
+    const elapsed = y < thisYear() ? 12 : y === thisYear() ? new Date().getMonth() + 1 : 0;
+    const ongoing = y === thisYear();
+    return {
+      n: 12,
+      elapsed,
+      unitName: '月均',
+      title: `${y}年`,
+      // 今年还没过完：和去年同期（1 月到这个月）比
+      prevName: ongoing ? '去年同期' : '去年',
+      inPeriod: (r) => r.date.startsWith(y),
+      inPrev: (r) => r.date.startsWith(String(Number(y) - 1)) && (!ongoing || Number(r.date.slice(5, 7)) <= elapsed),
+      idx: (r) => Number(r.date.slice(5, 7)) - 1,
+      label: (i) => `${y}年${i + 1}月`,
+      tick: (i) => (i % 2 === 0 ? `${i + 1}月` : ''),
+    };
+  }
+  const m = s.month;
+  const dim = daysInMonth(m);
+  const elapsed = m < thisMonth() ? dim : m === thisMonth() ? new Date().getDate() : 0;
+  const prev = monthShift(m, -1);
+  const ongoing = m === thisMonth();
+  return {
+    n: dim,
+    elapsed,
+    unitName: '日均',
+    title: monthLabel(m),
+    // 本月还没过完：和上月同期（1 号到今天这个日子）比
+    prevName: ongoing ? '上月同期' : '上月',
+    inPeriod: (r) => r.date.startsWith(m),
+    inPrev: (r) => r.date.startsWith(prev) && (!ongoing || Number(r.date.slice(8)) <= elapsed),
+    idx: (r) => Number(r.date.slice(8)) - 1,
+    label: (i) => dayLabel(`${m}-${pad(i + 1)}`).replace(/^.* · /, ''),
+    tick: (i) => ([0, 7, 14, 21, 28].includes(i) ? `${i + 1}日` : ''),
+  };
+}
+
+function barChart(vals, keys, b, avg) {
+  const W = 340, H = 168, L = 40, R = 6, T = 10, B = 22;
   const pw = W - L - R, ph = H - T - B;
-  const n = labels.length;
-  const all = series.flatMap((s) => s.values.filter((v) => v != null));
-  const max = niceMax(Math.max(1, ...all));
-  const x = (i) => L + (n === 1 ? pw / 2 : (i * pw) / (n - 1));
+  const totals = vals.map((v) => keys.reduce((a, k) => a + v[k], 0));
+  const max = niceMax(Math.max(1, ...totals));
+  const slot = pw / b.n;
+  const bw = Math.max(3, slot * 0.64);
   const y = (v) => T + ph - (v / max) * ph;
 
   let g = '';
   for (const f of [0, 0.5, 1]) {
     const yy = y(max * f);
-    g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" class="grid"/><text x="${L - 8}" y="${yy + 4}" class="axis" text-anchor="end">${moneyShort(max * f)}</text>`;
+    g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" class="grid"/><text x="${L - 6}" y="${yy + 4}" class="axis" text-anchor="end">${moneyShort(max * f)}</text>`;
   }
-  for (const i of ticks) {
-    const anchor = i === 0 && n > 1 ? 'start' : i === n - 1 && n > 1 ? 'end' : 'middle';
-    g += `<text x="${x(i)}" y="${H - 6}" class="axis" text-anchor="${anchor}">${labels[i]}</text>`;
+  for (let i = 0; i < b.n; i++) {
+    const x = L + i * slot + (slot - bw) / 2;
+    let base = T + ph;
+    let rects = '';
+    for (const k of keys) {
+      const v = vals[i][k];
+      if (!v) continue;
+      const h = Math.max(1.5, (v / max) * ph);
+      base -= h;
+      rects += `<rect x="${x.toFixed(1)}" y="${base.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="${Math.min(2.5, bw / 3).toFixed(1)}" fill="${COLOR[k]}"/>`;
+    }
+    if (i >= b.elapsed) rects = `<rect x="${x.toFixed(1)}" y="${T + ph - 1.5}" width="${bw.toFixed(1)}" height="1.5" class="future"/>`;
+    const t = b.tick(i);
+    const tx = L + i * slot + slot / 2;
+    g += `<g class="bar-g" data-i="${i}">${rects}</g>${t ? `<text x="${tx.toFixed(1)}" y="${H - 6}" class="axis" text-anchor="middle">${t}</text>` : ''}`;
   }
-  for (const s of series) {
-    const pts = s.values.map((v, i) => (v == null ? null : [x(i), y(v)])).filter(Boolean);
-    if (!pts.length) continue;
-    g += `<path d="${pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('')}" class="line" stroke="${COLOR[s.key]}"/>`;
-    const last = pts[pts.length - 1];
-    g += `<circle cx="${last[0]}" cy="${last[1]}" r="4" fill="${COLOR[s.key]}" class="dot"/>`;
+  if (avg > 0) {
+    const ay = y(avg);
+    g += `<line x1="${L}" x2="${W - R}" y1="${ay}" y2="${ay}" class="avg"/><text x="${W - R}" y="${ay - 4}" class="axis avg-t" text-anchor="end">${b.unitName}</text>`;
   }
-  charts[id] = { tipLabels, series, x, y, n, L, pw, W, T, ph };
-  return `<div class="chart" id="${id}">
-    <div class="legend">${series.map((s) => `<span><i style="background:${COLOR[s.key]}"></i>${nm(s.key)}</span>`).join('')}</div>
-    <svg viewBox="0 0 ${W} ${H}" data-chart="${id}">${g}<g class="cursor"></g><rect x="${L - 10}" y="0" width="${pw + 20}" height="${H}" fill="transparent"/></svg>
-    <div class="tip" hidden></div>
-  </div>`;
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" data-bars="1" data-l="${L}" data-pw="${pw}" data-w="${W}" data-n="${b.n}">${g}<rect x="${L}" y="0" width="${pw}" height="${H}" fill="transparent"/></svg></div>`;
 }
 
-function showTip(svg, clientX) {
-  const id = svg.dataset.chart;
-  const c = charts[id];
-  if (!c) return;
+function trendHtml(diff, prev, prevName, kind) {
+  if (!prev) return '';
+  const pct = Math.round((diff / prev) * 100);
+  if (!pct) return `比${prevName}持平`;
+  const good = kind === 'in' ? pct > 0 : pct < 0;
+  return `比${prevName} <b class="${good ? 'good' : 'bad'}">${pct > 0 ? '↑' : '↓'}${Math.abs(pct)}%</b>`;
+}
+
+/** 图表上面的大数字：没选中时是整段时间的合计，选中柱子时是那一天 / 那个月 */
+function statHeadHtml() {
+  const d = statData;
+  const s = ui.stat;
+  const mine = ui.book === 'mine';
+  const kindName = mine ? KIND_NAME[s.kind] : '支出';
+  const split = (v) =>
+    `<div class="sh-split">${d.keys
+      .map((k) => `<span><i style="background:${COLOR[k]}"></i>${seriesName(k)} ${money(v[k])}</span>`)
+      .join('')}</div>`;
+
+  if (s.sel != null) {
+    const i = s.sel;
+    const v = d.vals[i];
+    const drill = s.unit === 'year' && d.counts[i] ? `<button class="sh-drill" data-action="drill" data-i="${i}">看这个月 ›</button>` : '';
+    return `<div class="sh-label">${d.b.label(i)} · ${kindName}</div>
+      <div class="sh-value">${money(d.totals[i])}</div>
+      <div class="sh-sub">${d.counts[i] ? `${d.counts[i]} 笔` : '没有记录'}${drill}</div>
+      ${!mine ? split(v) : ''}`;
+  }
+  const avgTxt = d.b.elapsed ? `${d.b.unitName} ${money(Math.round(d.avg))}` : '';
+  const trend = trendHtml(d.total - d.prevTotal, d.prevTotal, d.b.prevName, mine ? s.kind : 'out');
+  const sub = [avgTxt, trend].filter(Boolean).join(' · ');
+  const balance = mine
+    ? `<div class="sh-split"><span>收入 <b class="in">${money(d.both.in)}</b></span><span>支出 <b>${money(d.both.out)}</b></span><span>结余 <b class="${d.both.in - d.both.out < 0 ? 'neg' : ''}">${signed(d.both.in - d.both.out)}</b></span></div>`
+    : split(d.sum);
+  return `<div class="sh-label">${d.b.title}${kindName}</div>
+    <div class="sh-value">${money(d.total)}</div>
+    <div class="sh-sub">${sub || '&nbsp;'}</div>
+    ${balance}`;
+}
+
+function applyBarSel() {
+  const svg = document.querySelector('svg[data-bars]');
+  if (svg) {
+    svg.classList.toggle('has-sel', ui.stat.sel != null);
+    svg.querySelectorAll('.bar-g').forEach((g) => g.classList.toggle('sel', Number(g.dataset.i) === ui.stat.sel));
+  }
+  const head = $('#stat-head');
+  if (head) head.innerHTML = statHeadHtml();
+}
+
+function barIndexAt(svg, clientX) {
   const rect = svg.getBoundingClientRect();
-  const sx = ((clientX - rect.left) / rect.width) * c.W;
-  let i = c.n === 1 ? 0 : Math.round(((sx - c.L) / c.pw) * (c.n - 1));
-  i = Math.max(0, Math.min(c.n - 1, i));
-  const vals = c.series.map((s) => ({ key: s.key, v: s.values[i] }));
-  if (vals.every((v) => v.v == null)) return;
-  const cx = c.x(i);
-  svg.querySelector('.cursor').innerHTML =
-    `<line x1="${cx}" x2="${cx}" y1="${c.T}" y2="${c.T + c.ph}" class="crosshair"/>` +
-    vals.filter((v) => v.v != null).map((v) => `<circle cx="${cx}" cy="${c.y(v.v)}" r="4.5" fill="${COLOR[v.key]}" class="dot"/>`).join('');
-  const tip = svg.parentElement.querySelector('.tip');
-  tip.hidden = false;
-  tip.innerHTML = `<b>${c.tipLabels[i]}</b>${vals
-    .map((v) => `<span><i style="background:${COLOR[v.key]}"></i>${nm(v.key)}<em>${v.v == null ? '—' : money(v.v)}</em></span>`)
-    .join('')}`;
-  const pct = (cx / c.W) * 100;
-  tip.style.left = pct + '%';
-  tip.style.transform = pct > 55 ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)';
-}
-
-function hideTips(except) {
-  document.querySelectorAll('.chart').forEach((ch) => {
-    if (ch === except) return;
-    const t = ch.querySelector('.tip');
-    if (t) t.hidden = true;
-    const cur = ch.querySelector('.cursor');
-    if (cur) cur.innerHTML = '';
-  });
+  const sx = ((clientX - rect.left) / rect.width) * Number(svg.dataset.w);
+  const n = Number(svg.dataset.n);
+  const i = Math.floor(((sx - Number(svg.dataset.l)) / Number(svg.dataset.pw)) * n);
+  return Math.max(0, Math.min(n - 1, i));
 }
 
 function renderStats() {
-  const recs = live();
-  const sumBy = (filterFn) => {
-    const s = { me: 0, ta: 0 };
-    for (const r of recs) if (filterFn(r)) s[r.payer] += cad(r);
-    return s;
-  };
+  const s = ui.stat;
+  const mine = ui.book === 'mine';
+  // 时间段不能早于这个账本的第一条记录
+  const first = firstMonthOf(bookRecs());
+  if (s.month < first) s.month = first;
+  if (s.year < first.slice(0, 4)) s.year = first.slice(0, 4);
 
-  // 1. 每月趋势
-  let months = [];
-  if (ui.month === 'all') {
-    const first = recs.reduce((m, r) => (r.date.slice(0, 7) < m ? r.date.slice(0, 7) : m), thisMonth());
-    for (let m = first; m <= thisMonth(); m = monthShift(m, 1)) months.push(m);
-    months = months.slice(-24);
-  } else {
-    for (let k = ui.trendN - 1; k >= 0; k--) months.push(monthShift(ui.month, -k));
-  }
-  const byMonth = months.map((m) => sumBy((r) => r.date.startsWith(m)));
-  const step = months.length > 8 ? Math.ceil(months.length / 6) : 1;
-  const mTicks = months.map((_, i) => i).filter((i) => i % step === 0 || i === months.length - 1);
-  if (mTicks.length > 1 && mTicks[mTicks.length - 1] - mTicks[mTicks.length - 2] < step) mTicks.splice(-2, 1);
-  const trend = lineChart('trend', {
-    labels: months.map((m) => monthLabel(m, true)),
-    tipLabels: months.map((m) => monthLabel(m)),
-    series: ['me', 'ta'].map((p) => ({ key: p, values: byMonth.map((s) => s[p]) })),
-    ticks: mTicks,
-  });
-  const trendTable = `<details class="data-table"><summary>查看数据</summary><table>
-      <tr><th>月份</th><th>${nm('me')}</th><th>${nm('ta')}</th><th>合计</th></tr>
-      ${months
-        .map((m, i) => `<tr><td>${monthLabel(m)}</td><td>${money(byMonth[i].me)}</td><td>${money(byMonth[i].ta)}</td><td>${money(byMonth[i].me + byMonth[i].ta)}</td></tr>`)
-        .reverse()
-        .join('')}
-    </table></details>`;
-  const trendSeg =
-    ui.month === 'all'
-      ? ''
-      : `<div class="mini-seg">${[6, 12].map((n) => `<button class="${ui.trendN === n ? 'on' : ''}" data-action="trend" data-n="${n}">${n}个月</button>`).join('')}</div>`;
-
-  // 2. 当月累计
-  const m = ui.month === 'all' ? thisMonth() : ui.month;
-  const dim = daysInMonth(m);
-  const lastDay = m === thisMonth() ? new Date().getDate() : dim;
-  const daily = { me: Array(dim).fill(0), ta: Array(dim).fill(0) };
-  for (const r of recs) if (r.date.startsWith(m)) daily[r.payer][Number(r.date.slice(8)) - 1] += cad(r);
-  const cum = (arr) => {
-    let s = 0;
-    return arr.map((v, i) => (i < lastDay ? (s += v) : null));
-  };
-  const [mm] = [Number(m.slice(5))];
-  const cumChart = lineChart('cum', {
-    labels: Array.from({ length: dim }, (_, i) => `${i + 1}日`),
-    tipLabels: Array.from({ length: dim }, (_, i) => `${mm}月${i + 1}日 累计`),
-    series: ['me', 'ta'].map((p) => ({ key: p, values: cum(daily[p]) })),
-    ticks: [0, 9, 19, dim - 1],
-  });
-
-  // 3. 分类
-  const inPeriod = (r) => ui.month === 'all' || r.date.startsWith(ui.month);
-  const cats = new Map();
-  let periodTotal = 0;
-  let count = 0;
+  const all = bookRecs();
+  const recs = mine ? all.filter((r) => r.kind === s.kind) : all;
+  const keys = mine ? [s.kind] : ['me', 'ta'];
+  const keyOf = mine ? (r) => r.kind : (r) => r.payer;
+  const b = statBuckets();
+  const zero = () => Object.fromEntries(keys.map((k) => [k, 0]));
+  const vals = Array.from({ length: b.n }, zero);
+  const counts = Array(b.n).fill(0);
+  const sum = zero();
+  let total = 0;
+  let prevTotal = 0;
+  const period = [];
   for (const r of recs) {
-    if (!inPeriod(r)) continue;
-    const c = cats.get(r.category) || { me: 0, ta: 0 };
-    c[r.payer] += cad(r);
+    if (b.inPrev(r)) prevTotal += cad(r);
+    if (!b.inPeriod(r)) continue;
+    const i = b.idx(r);
+    vals[i][keyOf(r)] += cad(r);
+    counts[i]++;
+    sum[keyOf(r)] += cad(r);
+    total += cad(r);
+    period.push(r);
+  }
+  const both = { out: 0, in: 0 };
+  if (mine) for (const r of all) if (b.inPeriod(r)) both[r.kind] += cad(r);
+  const avg = b.elapsed ? total / b.elapsed : 0;
+  if (s.sel != null && s.sel >= b.n) s.sel = null;
+  statData = { vals, counts, keys, b, sum, total, prevTotal, avg, both, totals: vals.map((v) => keys.reduce((a, k) => a + v[k], 0)) };
+
+  // 分类排行
+  const catKeys = mine ? (s.kind === 'in' ? ['in'] : ['own', 'shared']) : ['me', 'ta'];
+  const catKeyOf = mine ? (r) => (r.kind === 'in' ? 'in' : r.fromCouple ? 'shared' : 'own') : (r) => r.payer;
+  const cats = new Map();
+  for (const r of period) {
+    const c = cats.get(r.category) || { ...Object.fromEntries(catKeys.map((k) => [k, 0])), n: 0, list: [] };
+    c[catKeyOf(r)] += cad(r);
+    c.n++;
+    c.list.push(r);
     cats.set(r.category, c);
-    periodTotal += cad(r);
-    count++;
   }
-  let catRows = [...cats.entries()].map(([id, v]) => ({ c: catOf(id), ...v, t: v.me + v.ta })).sort((a, b) => b.t - a.t);
-  if (catRows.length > 8) {
-    const rest = catRows.slice(7).reduce((a, r) => ({ me: a.me + r.me, ta: a.ta + r.ta, t: a.t + r.t }), { me: 0, ta: 0, t: 0 });
-    catRows = [...catRows.slice(0, 7), { c: { icon: '⋯', name: '其余分类' }, ...rest }];
-  }
+  const catRows = [...cats.entries()].map(([id, v]) => ({ id, c: catOf(id), ...v, t: catKeys.reduce((a, k) => a + v[k], 0) })).sort((a, b2) => b2.t - a.t);
   const cmax = Math.max(1, ...catRows.map((r) => r.t));
   const catHtml = catRows.length
     ? catRows
-        .map(
-          (r) => `<div class="cbar">
-          <div class="cbar-top"><span>${r.c.icon} ${esc(r.c.name)}</span><b>${money(r.t)}</b></div>
-          <div class="cbar-track" style="width:${Math.max(2, (r.t / cmax) * 100)}%">${r.me ? `<i class="me" style="flex:${r.me}"></i>` : ''}${r.ta ? `<i class="ta" style="flex:${r.ta}"></i>` : ''}</div>
-          <div class="cbar-sub">${nm('me')} ${money(r.me)} · ${nm('ta')} ${money(r.ta)}</div>
-        </div>`
-        )
+        .map((r) => {
+          const parts = catKeys.filter((k) => r[k]);
+          const sub = parts.length > 1 ? parts.map((k) => `${seriesName(k)} ${money(r[k])}`).join(' · ') : `${r.n} 笔`;
+          const open = s.openCat === r.id;
+          return `<button class="crow ${open ? 'open' : ''}" data-action="open-cat" data-id="${esc(r.id)}">
+            <span class="row-icon">${r.c.icon}</span>
+            <span class="crow-main">
+              <span class="crow-top"><span>${esc(r.c.name)}<em>${total ? ((r.t / total) * 100).toFixed(r.t / total < 0.1 ? 1 : 0) : 0}%</em></span><b>${money(r.t)}</b></span>
+              <span class="cbar-track" style="width:${Math.max(2, (r.t / cmax) * 100)}%">${parts.map((k) => `<i style="flex:${r[k]};background:${COLOR[k]}"></i>`).join('')}</span>
+              <span class="cbar-sub">${sub}<span class="chev">${open ? '收起' : '明细'}</span></span>
+            </span>
+          </button>
+          ${open ? `<div class="crow-list">${r.list.sort(byNewest).map(renderRow).join('')}</div>` : ''}`;
+        })
         .join('')
-    : `<div class="empty small">这段时间没有记录</div>`;
+    : `<div class="empty small">这段时间没有${mine ? KIND_NAME[s.kind] : '记录'}</div>`;
+  const catLegend = catKeys.length > 1 && catRows.some((r) => catKeys.filter((k) => r[k]).length > 1) ? legend(catKeys) : '';
 
-  const days = ui.month === 'all' ? null : ui.month === thisMonth() ? new Date().getDate() : dim;
-  const tiles = `<section class="tiles">
-      <div class="tile"><span>合计</span><b>${money(periodTotal)}</b></div>
-      ${days ? `<div class="tile"><span>日均</span><b>${money(Math.round(periodTotal / days))}</b></div>` : ''}
-      <div class="tile"><span>笔数</span><b>${count}</b></div>
-    </section>`;
-
-  return `${tiles}
-    <section class="card"><div class="card-title">每月支出 ${trendSeg}</div>${trend}${trendTable}</section>
-    <section class="card"><div class="card-title">${monthLabel(m)}累计支出</div>${cumChart}</section>
-    <section class="card"><div class="card-title">分类 <span class="muted">${ui.month === 'all' ? '全部' : monthLabel(ui.month)}</span></div>
-      <div class="legend">${['me', 'ta'].map((p) => `<span><i style="background:${COLOR[p]}"></i>${nm(p)}</span>`).join('')}</div>
+  return `${bookSwitch()}
+    ${seg('stat-unit', [['month', '按月'], ['year', '按年']], s.unit, 'page-seg')}
+    ${periodStrip()}
+    <section class="card stat-card">
+      ${mine ? `<div class="mini-seg stat-kind">${['out', 'in'].map((k) => `<button class="${s.kind === k ? 'on' : ''}" data-action="stat-kind" data-v="${k}">${KIND_NAME[k]}</button>`).join('')}</div>` : ''}
+      <div class="stat-head" id="stat-head">${statHeadHtml()}</div>
+      ${barChart(vals, keys, b, avg)}
+      <div class="hint chart-hint">在图上按住左右滑，查看每${s.unit === 'year' ? '个月' : '天'}的金额</div>
+    </section>
+    <section class="card"><div class="card-title">分类排行 <span class="muted">${period.length} 笔</span></div>
+      ${catLegend}
       ${catHtml}
     </section>`;
 }
@@ -544,7 +833,8 @@ function renderStats() {
 
 function renderSettings() {
   const n = state.settings.names;
-  const rules = state.recurring.filter((r) => !r.deleted).length;
+  const rules = state.recurring.filter((r) => !r.deleted).length + state.mineRecurring.filter((r) => !r.deleted).length;
+  const total = live().length + state.mine.filter((r) => !r.deleted).length;
   return `
     <section class="card">
       <div class="card-title">称呼</div>
@@ -552,8 +842,15 @@ function renderSettings() {
       <label class="field-row"><span>对方</span><input data-setting="name-ta" maxlength="6" value="${esc(n.ta)}" placeholder="TA" /></label>
     </section>
     <section class="card link-card">
-      <button class="link-row" data-action="go" data-page="cats"><span>快捷分类</span><em>${state.settings.quickCats.length} 个</em>›</button>
-      <button class="link-row" data-action="go" data-page="recurring"><span>每月固定支出</span><em>${rules ? rules + ' 项' : '未设置'}</em>›</button>
+      <button class="link-row" data-action="go" data-page="cats"><span>快捷分类</span><em>${state.settings.quickCats.length + state.settings.incomeQuickCats.length} 个</em>›</button>
+      <button class="link-row" data-action="go" data-page="recurring"><span>每月固定</span><em>${rules ? rules + ' 项' : '未设置'}</em>›</button>
+    </section>
+    <section class="card">
+      <label class="switch-row">
+        <span>双人账本里「${nm('me')}付了」的，自动算进个人账本</span>
+        <input type="checkbox" data-setting="sync-mine" ${state.settings.syncMine ? 'checked' : ''} /><i></i>
+      </label>
+      <div class="hint">不是复制一份：在双人账本里改了或删了，个人账本会跟着变，不会重复。</div>
     </section>
     <section class="card">
       <div class="card-title">汇率</div>
@@ -561,24 +858,30 @@ function renderSettings() {
       <div class="hint">人民币记录按这个汇率换算成加币统计。改了之后所有人民币记录都会重新换算。</div>
     </section>
     <section class="card">
-      <div class="card-title">备份 <span class="muted">共 ${live().length} 条，只存在这台手机上</span></div>
+      <div class="card-title">备份 <span class="muted">共 ${total} 条，只存在这台手机上</span></div>
       <div class="btn-row">
         <button class="secondary" data-action="export">导出备份</button>
         <button class="secondary" data-action="import">导入备份</button>
       </div>
-      <div class="hint">卸载 App 会清空数据，建议偶尔导出一份发到微信。导入会和现有记录合并，不会覆盖。</div>
+      <div class="hint">卸载 App 会清空数据，建议偶尔导出一份发到微信。导入会和现有记录合并，不会覆盖。两个账本都在同一份备份里。</div>
     </section>
+    ${updateCard()}
     <button class="text-danger" data-action="wipe">清空所有数据</button>
-    <div class="version">我们的账本 v1.2</div>`;
+    <div class="version">我们的账本 v${APP_VERSION}</div>`;
+}
+
+function seg(action, options, value, cls = '') {
+  return `<div class="seg ${cls}">${options.map(([v, label]) => `<button class="${v === value ? 'on' : ''}" data-action="${action}" data-v="${v}">${label}</button>`).join('')}</div>`;
 }
 
 function renderCats() {
-  const quick = state.settings.quickCats;
-  const customs = state.settings.customCats.filter((c) => !c.hidden);
-  const chip = (c, removable) =>
-    `<button class="cat-chip ${quick.includes(c.id) ? 'on' : ''}" data-action="toggle-quick" data-id="${esc(c.id)}">${c.icon} ${esc(c.name)}${removable ? '' : ''}</button>`;
-  const groups = [...CAT_LIBRARY, ...(customs.length ? [{ group: '自定义', items: customs, custom: true }] : [])];
+  const kind = ui.catKind;
+  const quick = quickOf(kind);
+  const customs = customsOf(kind);
+  const chip = (c) => `<button class="cat-chip ${quick.includes(c.id) ? 'on' : ''}" data-action="toggle-quick" data-id="${esc(c.id)}">${c.icon} ${esc(c.name)}</button>`;
+  const groups = [...libraryOf(kind), ...(customs.length ? [{ group: '自定义', items: customs, custom: true }] : [])];
   return `
+    ${seg('cat-kind', [['out', '支出分类'], ['in', '收入分类']], kind, 'page-seg')}
     <section class="card">
       <div class="card-title">快捷栏 <span class="muted">记账时直接显示，按添加顺序排列</span></div>
       <div class="quick-preview">${
@@ -590,79 +893,93 @@ function renderCats() {
       ${groups
         .map(
           (g) => `<div class="lib-group"><div class="lib-title">${g.group}${g.custom ? '<span class="muted">（长按删除）</span>' : ''}</div><div class="lib-items">${g.items
-            .map((c) => chip(c, g.custom))
+            .map(chip)
             .join('')}</div></div>`
         )
         .join('')}
     </section>
     <section class="card">
-      <div class="card-title">添加自定义分类</div>
+      <div class="card-title">添加自定义${KIND_NAME[kind]}分类</div>
       <div class="custom-add">
         <input id="cc-icon" class="cc-icon" maxlength="8" placeholder="😀" />
-        <input id="cc-name" class="cc-name" maxlength="6" placeholder="名称，比如：猫粮" />
+        <input id="cc-name" class="cc-name" maxlength="6" placeholder="${kind === 'in' ? '名称，比如：房租收入' : '名称，比如：猫粮'}" />
         <button class="primary small" data-action="add-custom">添加</button>
       </div>
-      <div class="hint">图标可以用手机输入法里的任意表情。新分类会自动加入快捷栏。</div>
+      <div class="hint">图标可以用手机输入法里的任意表情。新分类会自动加入快捷栏。支出分类两个账本通用。</div>
     </section>`;
 }
 
 function renderRecurring() {
-  const rules = state.recurring.filter((r) => !r.deleted);
+  const book = ui.ruleBook;
+  const rules = BOOK[book].rules().filter((r) => !r.deleted);
   const list = rules.length
     ? `<section class="card list-card">${rules
         .map((r) => {
           const c = catOf(r.category);
-          return `<button class="row" data-action="edit-rule" data-id="${esc(r.id)}">
+          const tag = book === 'couple' ? `<span class="who-dot ${r.payer}">${nm(r.payer)}</span>` : '';
+          return `<button class="row" data-action="edit-rule" data-book="${book}" data-id="${esc(r.id)}">
             <span class="row-icon">${c.icon}</span>
             <span class="row-main"><span class="row-title">${esc(r.note || c.name)}</span><span class="row-sub">每月 ${r.day} 号</span></span>
-            <span class="who-dot ${r.payer}">${nm(r.payer)}</span>
-            <span class="row-amt">${money(r.amount, r.currency)}</span>
+            ${tag}
+            <span class="row-amt ${r.kind === 'in' ? 'in' : ''}">${r.kind === 'in' ? '+' : ''}${money(r.amount, r.currency)}</span>
           </button>`;
         })
         .join('')}</section>`
-    : `<div class="empty">还没有每月固定支出</div>`;
-  return `${list}
-    <button class="primary block" data-action="new-rule">＋ 添加每月固定支出</button>
-    <div class="hint center">比如网费、房租、会员。到了每月那一天，打开 App 时会自动记上一笔。<br/>已经自动记上的账可以像普通记录一样修改或删除。</div>`;
+    : `<div class="empty">还没有每月固定${book === 'mine' ? '收支' : '支出'}</div>`;
+  return `${seg('rule-book', [['mine', '个人账本'], ['couple', '双人账本']], book, 'page-seg')}
+    ${list}
+    <button class="primary block" data-action="new-rule">＋ 添加每月固定${book === 'mine' ? '收支' : '支出'}</button>
+    <div class="hint center">${book === 'mine' ? '比如工资、房租、会员' : '比如网费、房租、会员'}。到了每月那一天，打开 App 时会自动记上一笔。<br/>已经自动记上的账可以像普通记录一样修改或删除。</div>`;
 }
 
 /* ------------------------------------------------------------------ *
- * 记一笔 / 固定支出 编辑弹层
+ * 记一笔 / 每月固定 编辑弹层
+ *
+ * draft.book  'couple'（用 payer）或 'mine'（用 kind）
+ * draft.mode  'record' 或 'rule'
  * ------------------------------------------------------------------ */
 
-function openEditor(payer, rec) {
-  const base = { mode: 'record', libOpen: false, calOpen: false };
+const draftKind = (d) => (d.book === 'mine' ? d.kind : 'out');
+const accentOf = (d) => (d.book === 'mine' ? d.kind : d.payer);
+
+function defaultCat(kind) {
+  const last = loadLast();
+  const quick = quickOf(kind);
+  const lastCat = kind === 'in' ? last.inCategory : last.category;
+  return quick.includes(lastCat) ? lastCat : quick[0] || (kind === 'in' ? 'other_in' : 'other');
+}
+
+/** who：双人账本是付款人 me / ta，个人账本是 out / in */
+function openEditor(book, who, rec) {
+  const base = { mode: 'record', book, libOpen: false, calOpen: false };
   if (rec) {
     ui.draft = { ...base, ...rec, amountText: String(rec.amount / 100), isNew: false };
   } else {
-    const last = loadLast();
-    const quick = state.settings.quickCats;
-    const cat = quick.includes(last.category) ? last.category : quick[0] || 'other';
-    ui.draft = { ...base, isNew: true, payer, currency: 'CAD', amountText: '', date: today(), note: '', category: cat };
+    const kind = book === 'mine' ? who : 'out';
+    const owner = book === 'mine' ? { kind: who } : { payer: who };
+    ui.draft = { ...base, isNew: true, ...owner, currency: 'CAD', amountText: '', date: today(), note: '', category: defaultCat(kind) };
   }
   ui.draft.stripDays = Math.max(60, daysAgo(ui.draft.date) + 14);
   ui.draft.calMonth = ui.draft.date.slice(0, 7);
   renderSheet(true);
 }
 
-function openRuleEditor(rule) {
-  const base = { mode: 'rule', libOpen: false };
+function openRuleEditor(book, rule) {
+  const base = { mode: 'rule', book, libOpen: false };
   if (rule) {
     ui.draft = { ...base, ...rule, amountText: String(rule.amount / 100), isNew: false };
   } else {
-    ui.draft = { ...base, isNew: true, payer: 'me', currency: 'CAD', amountText: '', note: '', category: 'internet', day: new Date().getDate(), startNext: false };
+    const owner = book === 'mine' ? { kind: 'out', category: 'housing' } : { payer: 'me', category: 'internet' };
+    ui.draft = { ...base, isNew: true, ...owner, currency: 'CAD', amountText: '', note: '', day: new Date().getDate(), startNext: false };
   }
   renderSheet(true);
 }
 
-function seg(action, options, value) {
-  return `<div class="seg">${options.map(([v, label]) => `<button class="${v === value ? 'on' : ''}" data-action="${action}" data-v="${v}">${label}</button>`).join('')}</div>`;
-}
-
 function catGrid(d) {
+  const kind = draftKind(d);
   if (d.libOpen) {
-    const customs = state.settings.customCats.filter((c) => !c.hidden);
-    const groups = [...CAT_LIBRARY, ...(customs.length ? [{ group: '自定义', items: customs }] : [])];
+    const customs = customsOf(kind);
+    const groups = [...libraryOf(kind), ...(customs.length ? [{ group: '自定义', items: customs }] : [])];
     return `<div class="lib-panel">
       <div class="lib-head"><span>全部分类</span><button data-action="lib-toggle">收起</button></div>
       ${groups
@@ -674,7 +991,7 @@ function catGrid(d) {
         .join('')}
     </div>`;
   }
-  const ids = [...state.settings.quickCats];
+  const ids = [...quickOf(kind)];
   if (!ids.includes(d.category)) ids.unshift(d.category);
   return `<div class="cats">${ids
     .map((id) => catOf(id))
@@ -747,31 +1064,46 @@ function ruleBlock(d) {
   </div>`;
 }
 
-function centerStrip() {
-  const s = $('#strip');
+function centerStrip(id = 'strip') {
+  const s = document.getElementById(id);
   if (!s) return;
   const on = s.querySelector('.on');
   s.scrollLeft = on ? on.offsetLeft - s.clientWidth / 2 + on.offsetWidth / 2 : s.scrollWidth;
 }
 
+function whoSwitch(d) {
+  const opts = d.book === 'mine' ? ['out', 'in'].map((k) => [k, KIND_NAME[k]]) : ['me', 'ta'].map((p) => [p, nm(p)]);
+  const cur = accentOf(d);
+  return `<div class="payer-switch">${opts.map(([v, label]) => `<button class="${v === cur ? 'on ' + v : ''}" data-action="who" data-v="${v}">${label}</button>`).join('')}</div>`;
+}
+
+function sheetTitle(d) {
+  if (d.book === 'mine') return d.mode === 'rule' ? '每月固定' : d.isNew ? '记一笔' : '修改';
+  return d.mode === 'rule' ? '每月固定付' : '付了';
+}
+
 function renderSheet(animate = false) {
   const root = $('#sheet-root');
   const d = ui.draft;
+  if (!d && ui.picker) {
+    root.innerHTML = `<div class="sheet-backdrop" data-action="close"></div><div class="sheet ${animate ? 'animate' : ''}" role="dialog">${pickerHtml()}</div>`;
+    document.body.classList.add('sheet-open');
+    centerStrip('year-strip');
+    return;
+  }
   if (!d) {
     root.innerHTML = '';
     document.body.classList.remove('sheet-open');
     return;
   }
   const isRule = d.mode === 'rule';
+  const notePh = isRule ? (draftKind(d) === 'in' ? '名称，比如：工资' : '名称，比如：网费') : '备注（可不填）';
   root.innerHTML = `
     <div class="sheet-backdrop" data-action="close"></div>
     <div class="sheet ${animate ? 'animate' : ''}" role="dialog">
       <div class="sheet-head">
-        <div class="payer-switch">
-          <button class="${d.payer === 'me' ? 'on me' : ''}" data-action="payer" data-p="me">${nm('me')}</button>
-          <button class="${d.payer === 'ta' ? 'on ta' : ''}" data-action="payer" data-p="ta">${nm('ta')}</button>
-        </div>
-        <span class="sheet-title">${isRule ? '每月固定付' : '付了'}</span>
+        ${whoSwitch(d)}
+        <span class="sheet-title">${sheetTitle(d)}</span>
         <button class="icon-btn" data-action="close" aria-label="关闭">✕</button>
       </div>
       <div class="sheet-body">
@@ -782,11 +1114,11 @@ function renderSheet(animate = false) {
         <div class="conv" id="conv">${convText()}</div>
         <div id="cat-area">${catGrid(d)}</div>
         ${isRule ? ruleBlock(d) : dateBlock(d)}
-        <input id="f-note" class="note-input" maxlength="40" placeholder="${isRule ? '名称，比如：网费' : '备注（可不填）'}" value="${esc(d.note)}" />
+        <input id="f-note" class="note-input" maxlength="40" placeholder="${notePh}" value="${esc(d.note)}" />
       </div>
       <div class="sheet-actions">
         ${d.isNew ? '' : `<button class="danger" data-action="${isRule ? 'delete-rule' : 'delete'}">${isRule ? '停止' : '删除'}</button>`}
-        <button class="primary ${d.payer}" data-action="save">保存</button>
+        <button class="primary ${accentOf(d)}" data-action="save">保存</button>
       </div>
     </div>`;
   document.body.classList.add('sheet-open');
@@ -808,6 +1140,7 @@ function convText() {
 
 function closeSheet() {
   ui.draft = null;
+  ui.picker = null;
   renderSheet();
 }
 
@@ -820,9 +1153,11 @@ function saveDraft() {
     return;
   }
   const now = Date.now();
-  const common = { amount, currency: d.currency, payer: d.payer, category: d.category, note: (d.note || '').trim(), updatedAt: now };
+  const owner = d.book === 'mine' ? { kind: d.kind } : { payer: d.payer };
+  const common = { amount, currency: d.currency, ...owner, category: d.category, note: (d.note || '').trim(), updatedAt: now };
 
   if (d.mode === 'rule') {
+    const rules = BOOK[d.book].rules();
     const rule = {
       id: d.id || uid(),
       ...common,
@@ -830,9 +1165,9 @@ function saveDraft() {
       startMonth: d.startMonth || (d.startNext ? monthShift(thisMonth(), 1) : thisMonth()),
       createdAt: d.createdAt || now,
     };
-    const i = state.recurring.findIndex((r) => r.id === rule.id);
-    if (i >= 0) state.recurring[i] = rule;
-    else state.recurring.push(rule);
+    const i = rules.findIndex((r) => r.id === rule.id);
+    if (i >= 0) rules[i] = rule;
+    else rules.push(rule);
     save();
     const added = runRecurring();
     closeSheet();
@@ -841,15 +1176,19 @@ function saveDraft() {
     return;
   }
 
-  const rec = { ...(d.isNew ? {} : state.records.find((r) => r.id === d.id)), id: d.id || uid(), ...common, date: d.date, createdAt: d.createdAt || now };
-  const i = state.records.findIndex((r) => r.id === rec.id);
-  if (i >= 0) state.records[i] = rec;
-  else state.records.push(rec);
+  const list = BOOK[d.book].records();
+  const rec = { ...(d.isNew ? {} : list.find((r) => r.id === d.id)), id: d.id || uid(), ...common, date: d.date, createdAt: d.createdAt || now };
+  const i = list.findIndex((r) => r.id === rec.id);
+  if (i >= 0) list[i] = rec;
+  else list.push(rec);
   save();
-  if (d.isNew && d.category !== 'cash') localStorage.setItem(LAST_KEY, JSON.stringify({ category: d.category }));
-  if (ui.month !== 'all' && rec.date.slice(0, 7) !== ui.month) ui.month = rec.date.slice(0, 7);
+  if (d.isNew && d.category !== 'cash') {
+    const last = loadLast();
+    last[draftKind(d) === 'in' ? 'inCategory' : 'category'] = d.category;
+    localStorage.setItem(LAST_KEY, JSON.stringify(last));
+  }
+  if (ui.page === 'home' && ui.month !== 'all' && rec.date.slice(0, 7) !== ui.month) ui.month = rec.date.slice(0, 7);
   closeSheet();
-  if (ui.page !== 'home') ui.page = 'home';
   render();
   toast(d.isNew ? '记好了' : '已更新');
 }
@@ -907,16 +1246,158 @@ function mergeImport(text) {
     toast('文件格式不对');
     return;
   }
-  const [records, n] = mergeById(state.records, incoming.records);
-  const [recurring] = mergeById(state.recurring, incoming.recurring);
+  const changed = {};
+  for (const key of ['records', 'recurring', 'mine', 'mineRecurring']) {
+    const [list, n] = mergeById(state[key], incoming[key]);
+    state[key] = list;
+    changed[key] = n;
+  }
   const [customCats] = mergeById(state.settings.customCats, incoming.settings.customCats);
-  state.records = records;
-  state.recurring = recurring;
   state.settings.customCats = customCats;
   save();
   runRecurring();
   render();
-  toast(`导入完成：新增或更新 ${n} 条`);
+  const parts = [];
+  if (changed.mine) parts.push(`个人 ${changed.mine} 条`);
+  if (changed.records) parts.push(`双人 ${changed.records} 条`);
+  toast(parts.length ? `导入完成：新增或更新 ${parts.join('、')}` : '导入完成：没有新记录');
+}
+
+/* ------------------------------------------------------------------ *
+ * 应用内更新
+ *
+ * 新版本发在 GitHub Release 上（tag 形如 v1.5.0，附件里放 .apk）。
+ * 打开 App 时（最多每 6 小时一次）和在设置里点「检查更新」时，去问 GitHub 最新版本；
+ * 比当前新就在设置的齿轮上亮红点。点「下载并安装」在 App 里下载，下完打开系统安装界面。
+ * ------------------------------------------------------------------ */
+
+const REPO = 'Dennis-Ding1/Bookkeeping';
+const UPDATE_CHECK_KEY = 'couple-ledger-update-check';
+const upd = { status: 'idle', latest: null, done: 0, total: 0, error: '' };
+
+/** 比较版本号 "1.10.0" > "1.9.2" */
+function cmpVersion(a, b) {
+  const pa = String(a).split('.').map(Number);
+  const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
+
+function refreshUpdateUi() {
+  if (ui.page === 'settings') {
+    const card = $('#update-card');
+    if (card) card.outerHTML = updateCard();
+  }
+  if (ui.page === 'home' && !ui.draft) renderTopbar();
+}
+
+async function checkUpdate(manual = false) {
+  if (upd.status === 'checking' || upd.status === 'downloading') return;
+  upd.status = 'checking';
+  refreshUpdateUi();
+  try {
+    const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+    if (res.status === 404) {
+      upd.status = 'latest';
+    } else if (!res.ok) {
+      throw new Error(res.status === 403 ? '检查太频繁，过一会儿再试' : `HTTP ${res.status}`);
+    } else {
+      const rel = await res.json();
+      const version = String(rel.tag_name || '').replace(/^v/i, '');
+      const apk = (rel.assets || []).find((a) => /\.apk$/i.test(a.name));
+      if (apk && cmpVersion(version, APP_VERSION) > 0) {
+        upd.status = 'available';
+        upd.latest = { version, notes: rel.body || '', url: apk.browser_download_url, size: apk.size, page: rel.html_url };
+      } else {
+        upd.status = 'latest';
+      }
+    }
+    localStorage.setItem(UPDATE_CHECK_KEY, String(Date.now()));
+  } catch (e) {
+    upd.status = 'error';
+    upd.error = e?.message || String(e);
+  }
+  refreshUpdateUi();
+  if (manual && upd.status === 'latest') toast('已经是最新版本');
+}
+
+function autoCheckUpdate() {
+  if (!Capacitor.isNativePlatform() || upd.status === 'available') return;
+  const last = Number(localStorage.getItem(UPDATE_CHECK_KEY)) || 0;
+  if (Date.now() - last > 6 * 3600e3) checkUpdate();
+}
+
+async function installUpdate() {
+  const l = upd.latest;
+  if (!l) return;
+  if (!Capacitor.isNativePlatform()) {
+    window.open(l.url, '_blank'); // 浏览器里预览时：直接下载
+    return;
+  }
+  upd.status = 'downloading';
+  upd.done = 0;
+  upd.total = l.size || 0;
+  refreshUpdateUi();
+  try {
+    const { status } = await ApkUpdater.install({ url: l.url });
+    upd.status = status === 'needPermission' ? 'permission' : 'available';
+    if (status === 'installing') toast('在弹出的界面点「更新」，数据不会丢');
+  } catch (e) {
+    upd.status = 'available';
+    toast(e?.message || '下载失败');
+  }
+  refreshUpdateUi();
+}
+
+if (Capacitor.isNativePlatform()) {
+  ApkUpdater.addListener('progress', ({ done, total }) => {
+    upd.done = done;
+    if (total > 0) upd.total = total;
+    const bar = $('#upd-bar');
+    const txt = $('#upd-pct');
+    const pct = upd.total ? Math.min(100, Math.round((done / upd.total) * 100)) : 0;
+    if (bar) bar.style.width = pct + '%';
+    if (txt) txt.textContent = `下载中 ${pct}% · ${mb(done)}${upd.total ? ' / ' + mb(upd.total) : ''}`;
+  });
+}
+
+function updateCard() {
+  const l = upd.latest;
+  let body;
+  switch (upd.status) {
+    case 'checking':
+      body = `<div class="upd-line">正在检查…</div>`;
+      break;
+    case 'available':
+      body = `<div class="upd-line"><b class="new">发现新版本 v${esc(l.version)}</b></div>
+        ${l.notes ? `<div class="upd-notes">${esc(l.notes)}</div>` : ''}
+        <button class="primary block" data-action="install-update">下载并安装 · ${mb(l.size || 0)}</button>
+        <div class="hint">在 App 里下载，下完会弹出系统安装界面，点「更新」就行。记录都会保留。</div>`;
+      break;
+    case 'downloading': {
+      const pct = upd.total ? Math.round((upd.done / upd.total) * 100) : 0;
+      body = `<div class="upd-line" id="upd-pct">下载中 ${pct}%</div><div class="upd-track"><i id="upd-bar" style="width:${pct}%"></i></div>
+        <div class="hint">下载时可以留在这个页面等一下。</div>`;
+      break;
+    }
+    case 'permission':
+      body = `<div class="upd-line"><b class="new">新版本 v${esc(l.version)} 已下载好</b></div>
+        <div class="hint">第一次更新需要允许「我们的账本」安装应用：在刚才打开的设置页里打开开关，回来再点一次下面的按钮。</div>
+        <button class="primary block" data-action="install-update">安装</button>`;
+      break;
+    case 'error':
+      body = `<div class="upd-line">检查失败：${esc(upd.error)}</div><button class="secondary block" data-action="check-update">重试</button>`;
+      break;
+    default:
+      body = `<div class="upd-line">${upd.status === 'latest' ? '已经是最新版本' : '新版本会发布在 GitHub 上'}</div>
+        <button class="secondary block" data-action="check-update">检查更新</button>`;
+  }
+  return `<section class="card" id="update-card"><div class="card-title">版本更新 <span class="muted">当前 v${APP_VERSION}</span></div>${body}</section>`;
 }
 
 /* ------------------------------------------------------------------ *
@@ -929,11 +1410,11 @@ function toast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
 }
 
 function back() {
-  if (ui.draft) closeSheet();
+  if (ui.draft || ui.picker) closeSheet();
   else if (PARENT[ui.page]) go(PARENT[ui.page]);
   else if (Capacitor.isNativePlatform()) App.minimizeApp();
 }
@@ -950,45 +1431,111 @@ document.addEventListener('click', (e) => {
     case 'back':
       back();
       break;
+    case 'book':
+      if (ui.book !== el.dataset.b) {
+        ui.book = el.dataset.b;
+        ui.filter = null;
+        ui.stat.sel = ui.stat.openCat = null;
+        localStorage.setItem(BOOK_KEY, ui.book);
+        render();
+      }
+      break;
     case 'month':
       ui.month = monthShift(ui.month, Number(el.dataset.delta));
       render();
+      window.scrollTo(0, 0);
       break;
-    case 'month-toggle':
-      ui.month = ui.month === 'all' ? thisMonth() : 'all';
+    case 'picker':
+      ui.picker = { year: ui.month === 'all' ? thisYear() : ui.month.slice(0, 4) };
+      renderSheet(true);
+      break;
+    case 'pick-year':
+      ui.picker.year = el.dataset.v;
+      renderSheet();
+      break;
+    case 'pick-month':
+      ui.month = el.dataset.v;
+      closeSheet();
       render();
+      window.scrollTo(0, 0);
       break;
     case 'filter':
       ui.filter = ui.filter === el.dataset.p ? null : el.dataset.p;
       render();
       break;
-    case 'trend':
-      ui.trendN = Number(el.dataset.n);
+    case 'stat-unit':
+      ui.stat.unit = el.dataset.v;
+      ui.stat.sel = ui.stat.openCat = null;
+      render();
+      break;
+    case 'stat-period':
+      if (ui.stat.unit === 'year') ui.stat.year = el.dataset.v;
+      else ui.stat.month = el.dataset.v;
+      ui.stat.sel = ui.stat.openCat = null;
+      render();
+      break;
+    case 'stat-kind':
+      ui.stat.kind = el.dataset.v;
+      ui.stat.sel = ui.stat.openCat = null;
+      render();
+      break;
+    case 'open-cat':
+      ui.stat.openCat = ui.stat.openCat === el.dataset.id ? null : el.dataset.id;
+      render();
+      break;
+    case 'drill': // 按年看时，从某个月跳到按月看
+      ui.stat.unit = 'month';
+      ui.stat.month = `${ui.stat.year}-${pad(Number(el.dataset.i) + 1)}`;
+      ui.stat.sel = ui.stat.openCat = null;
+      render();
+      break;
+    case 'cat-kind':
+      ui.catKind = el.dataset.v;
+      render();
+      break;
+    case 'rule-book':
+      ui.ruleBook = el.dataset.v;
       render();
       break;
     case 'new':
-      openEditor(el.dataset.payer);
+      openEditor(el.dataset.book, el.dataset.who);
       break;
     case 'edit': {
-      const r = state.records.find((x) => x.id === el.dataset.id);
-      if (r) openEditor(r.payer, r);
+      const book = el.dataset.book;
+      const r = BOOK[book].records().find((x) => x.id === el.dataset.id);
+      if (r) openEditor(book, null, r);
       break;
     }
     case 'new-rule':
-      openRuleEditor();
+      openRuleEditor(ui.ruleBook);
       break;
     case 'edit-rule': {
-      const r = state.recurring.find((x) => x.id === el.dataset.id);
-      if (r) openRuleEditor(r);
+      const book = el.dataset.book;
+      const r = BOOK[book].rules().find((x) => x.id === el.dataset.id);
+      if (r) openRuleEditor(book, r);
       break;
     }
 
     /* 弹层内 */
-    case 'payer':
-      d.payer = el.dataset.p;
-      el.parentElement.querySelectorAll('button').forEach((b) => (b.className = b === el ? `on ${d.payer}` : ''));
-      $('.sheet-actions .primary').className = `primary ${d.payer}`;
+    case 'who': {
+      const v = el.dataset.v;
+      if (d.book === 'mine') {
+        const switched = d.kind !== v;
+        d.kind = v;
+        // 支出和收入的分类不通用，切换时换成对应的默认分类
+        if (switched && catKindOf(d.category) !== v) {
+          d.category = defaultCat(v);
+          d.libOpen = false;
+          $('#cat-area').innerHTML = catGrid(d);
+        }
+        if (d.mode === 'rule') $('#f-note').placeholder = v === 'in' ? '名称，比如：工资' : '名称，比如：网费';
+      } else {
+        d.payer = v;
+      }
+      el.parentElement.querySelectorAll('button').forEach((b) => (b.className = b === el ? `on ${v}` : ''));
+      $('.sheet-actions .primary').className = `primary ${v}`;
       break;
+    }
     case 'currency':
       d.currency = d.currency === 'CAD' ? 'CNY' : 'CAD';
       el.innerHTML = `${SYM[d.currency]}<small>${d.currency === 'CAD' ? '加币' : '人民币'}</small>`;
@@ -1045,15 +1592,15 @@ document.addEventListener('click', (e) => {
       saveDraft();
       break;
     case 'delete':
-      if (!confirm('删除这条记录？')) break;
-      softDelete(state.records, d.id);
+      if (!confirm(d.book === 'couple' && ui.book === 'mine' ? '这是双人账本里的记录，删除后两个账本里都没有了。删除？' : '删除这条记录？')) break;
+      softDelete(BOOK[d.book].records(), d.id);
       closeSheet();
       render();
       toast('已删除');
       break;
     case 'delete-rule':
-      if (!confirm('停止这项每月固定支出？已经记上的账不会删除。')) break;
-      softDelete(state.recurring, d.id);
+      if (!confirm('停止这项每月固定？已经记上的账不会删除。')) break;
+      softDelete(BOOK[d.book].rules(), d.id);
       closeSheet();
       render();
       toast('已停止');
@@ -1061,7 +1608,7 @@ document.addEventListener('click', (e) => {
 
     /* 分类管理 */
     case 'toggle-quick': {
-      const q = state.settings.quickCats;
+      const q = quickOf(ui.catKind);
       const id = el.dataset.id;
       const i = q.indexOf(id);
       if (i >= 0) q.splice(i, 1);
@@ -1078,8 +1625,8 @@ document.addEventListener('click', (e) => {
         break;
       }
       const id = 'c-' + uid();
-      state.settings.customCats.push({ id, name, icon, updatedAt: Date.now() });
-      state.settings.quickCats.push(id);
+      state.settings.customCats.push({ id, name, icon, ...(ui.catKind === 'in' ? { kind: 'in' } : {}), updatedAt: Date.now() });
+      quickOf(ui.catKind).push(id);
       save();
       render();
       toast('已添加');
@@ -1087,6 +1634,12 @@ document.addEventListener('click', (e) => {
     }
 
     /* 设置 */
+    case 'check-update':
+      checkUpdate(true);
+      break;
+    case 'install-update':
+      installUpdate();
+      break;
     case 'export':
       exportData();
       break;
@@ -1094,7 +1647,7 @@ document.addEventListener('click', (e) => {
       $('#import-file').click();
       break;
     case 'wipe':
-      if (confirm('清空所有记录和设置？建议先导出备份。') && confirm('再确认一次：清空后无法恢复。')) {
+      if (confirm('清空两个账本的所有记录和设置？建议先导出备份。') && confirm('再确认一次：清空后无法恢复。')) {
         state = defaultState();
         save();
         go('home');
@@ -1106,6 +1659,7 @@ document.addEventListener('click', (e) => {
 
 // 长按自定义分类删除
 let pressTimer;
+let barDrag = false;
 document.addEventListener('pointerdown', (e) => {
   const chip = e.target.closest('.cat-chip');
   if (chip && chip.dataset.id.startsWith('c-')) {
@@ -1115,23 +1669,39 @@ document.addEventListener('pointerdown', (e) => {
         c.hidden = true;
         c.updatedAt = Date.now();
         state.settings.quickCats = state.settings.quickCats.filter((x) => x !== c.id);
+        state.settings.incomeQuickCats = state.settings.incomeQuickCats.filter((x) => x !== c.id);
         save();
         render();
       }
     }, 600);
   }
-  // 图表：按下显示数值
-  const svg = e.target.closest('svg[data-chart]');
-  hideTips(svg?.parentElement);
-  if (svg) showTip(svg, e.clientX);
+  // 图表：按下选中柱子，再点同一根取消
+  const svg = e.target.closest('svg[data-bars]');
+  if (svg) {
+    const i = barIndexAt(svg, e.clientX);
+    ui.stat.sel = ui.stat.sel === i ? null : i;
+    barDrag = true;
+    applyBarSel();
+  }
 });
-['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => document.addEventListener(t, () => clearTimeout(pressTimer)));
+['pointerup', 'pointercancel', 'pointerleave'].forEach((t) =>
+  document.addEventListener(t, () => {
+    clearTimeout(pressTimer);
+    barDrag = false;
+  })
+);
 document.addEventListener('contextmenu', (e) => {
   if (e.target.closest('.cat-chip')) e.preventDefault();
 });
 document.addEventListener('pointermove', (e) => {
-  const svg = e.target.closest('svg[data-chart]');
-  if (svg) showTip(svg, e.clientX);
+  if (!barDrag) return;
+  const svg = document.querySelector('svg[data-bars]');
+  if (!svg) return;
+  const i = barIndexAt(svg, e.clientX);
+  if (i !== ui.stat.sel) {
+    ui.stat.sel = i;
+    applyBarSel();
+  }
 });
 
 // 日期条滑到最左边时，继续往前加载
@@ -1170,6 +1740,10 @@ document.addEventListener('change', (e) => {
     state.settings.names[key] = t.value.trim() || (key === 'me' ? '我' : 'TA');
     save();
     toast('已保存');
+  } else if (s === 'sync-mine') {
+    state.settings.syncMine = t.checked;
+    save();
+    toast(t.checked ? '双人账本里我付的会算进个人账本' : '个人账本不再包含双人账本的支出');
   } else if (s === 'rate') {
     const v = Number(t.value.replace(/[，,]/g, '.'));
     if (Number.isFinite(v) && v > 0) {
@@ -1203,8 +1777,12 @@ document.addEventListener('visibilitychange', () => {
 
 if (Capacitor.isNativePlatform()) {
   App.addListener('backButton', back);
-  App.addListener('resume', refreshRecurring);
+  App.addListener('resume', () => {
+    refreshRecurring();
+    autoCheckUpdate();
+  });
 }
 
 runRecurring();
 render();
+autoCheckUpdate();
