@@ -9,6 +9,6 @@ public class MineWidget extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context ctx, AppWidgetManager mgr, int[] ids) {
-        mgr.updateAppWidget(ids, LedgerWidgets.mineViews(ctx));
+        mgr.updateAppWidget(ids, LedgerWidgets.mineViews(ctx, false));
     }
 }

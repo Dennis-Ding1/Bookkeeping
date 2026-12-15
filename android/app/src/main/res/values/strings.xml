@@ -6,6 +6,8 @@
     <string name="custom_url_scheme">com.coupleledger.app</string>
     <string name="widget_mine_name">个人账本</string>
     <string name="widget_mine_desc">本月支出、收入，一键记账</string>
+    <string name="widget_mine_small_name">个人账本（小）</string>
     <string name="widget_couple_name">双人账本</string>
     <string name="widget_couple_desc">本月我和 TA 各付了多少，一键记账</string>
+    <string name="widget_couple_small_name">双人账本（小）</string>
 </resources>

@@ -37,6 +37,18 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_couple_info" />
         </receiver>
+        <receiver android:name=".MineWidgetSmall" android:label="@string/widget_mine_small_name" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mine_small_info" />
+        </receiver>
+        <receiver android:name=".CoupleWidgetSmall" android:label="@string/widget_couple_small_name" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_couple_small_info" />
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

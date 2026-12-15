@@ -95,7 +95,7 @@
         <FrameLayout
             android:id="@+id/w_btn_left"
             android:layout_width="0dp"
-            android:layout_height="34dp"
+            android:layout_height="44dp"
             android:layout_weight="2">
             <ImageView
                 android:id="@+id/w_btn_left_bg"
@@ -112,7 +112,7 @@
                 android:gravity="center"
                 android:text="记支出"
                 android:textColor="#ffffff"
-                android:textSize="14sp"
+                android:textSize="15sp"
                 android:textStyle="bold" />
         </FrameLayout>
         <TextView
@@ -121,7 +121,7 @@
         <FrameLayout
             android:id="@+id/w_btn_right"
             android:layout_width="0dp"
-            android:layout_height="34dp"
+            android:layout_height="44dp"
             android:layout_weight="1">
             <ImageView
                 android:id="@+id/w_btn_right_bg"
@@ -138,7 +138,7 @@
                 android:gravity="center"
                 android:text="记收入"
                 android:textColor="#ffffff"
-                android:textSize="14sp"
+                android:textSize="15sp"
                 android:textStyle="bold" />
         </FrameLayout>
     </LinearLayout>

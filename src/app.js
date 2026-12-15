@@ -2006,24 +2006,39 @@ function openFromWidget(url) {
   if (u.hostname === 'new' && ['me', 'ta', 'out', 'in'].includes(who)) openEditor(book, who);
 }
 
+/** 取走小组件留下的动作（取一次就清掉，不会重复打开） */
+function takeWidgetAction() {
+  if (!Capacitor.isNativePlatform()) return;
+  LedgerWidget.take()
+    .then((r) => r?.url && openFromWidget(r.url))
+    .catch(() => {});
+}
+if (typeof __DEV__ !== 'undefined' && __DEV__) window.__openFromWidget = openFromWidget;
+
 function refreshRecurring() {
   if (runRecurring()) render();
 }
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) refreshRecurring();
+  if (!document.hidden) {
+    refreshRecurring();
+    takeWidgetAction();
+  }
 });
 
 if (Capacitor.isNativePlatform()) {
   App.addListener('backButton', back);
-  App.addListener('resume', refreshRecurring);
-  App.addListener('appUrlOpen', (e) => openFromWidget(e.url));
+  App.addListener('resume', () => {
+    refreshRecurring();
+    takeWidgetAction();
+  });
+  LedgerWidget.addListener('action', takeWidgetAction);
 }
 
 applyTheme();
 runRecurring();
 render();
 pushWidget();
-if (Capacitor.isNativePlatform()) App.getLaunchUrl().then((r) => r?.url && openFromWidget(r.url)).catch(() => {});
+takeWidgetAction();
 
 // 只在电脑上 npm run dev 预览时：自动合并 shark-import.json（打包时 __DEV__ 是 false，这段会被去掉）
 if (typeof __DEV__ !== 'undefined' && __DEV__) {

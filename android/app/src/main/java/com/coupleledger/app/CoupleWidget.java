@@ -9,6 +9,6 @@ public class CoupleWidget extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context ctx, AppWidgetManager mgr, int[] ids) {
-        mgr.updateAppWidget(ids, LedgerWidgets.coupleViews(ctx));
+        mgr.updateAppWidget(ids, LedgerWidgets.coupleViews(ctx, false));
     }
 }

@@ -2,5 +2,5 @@
 <!-- 小组件按钮底：白色圆角，颜色由代码按主题色染 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
     <solid android:color="#FFFFFF" />
-    <corners android:radius="12dp" />
+    <corners android:radius="14dp" />
 </shape>

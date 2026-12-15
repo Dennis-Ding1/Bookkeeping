@@ -15,7 +15,7 @@ A simple Android expense tracker with two books: a **couple book** that shows ho
 - **Charts**: monthly trend, cumulative spending for the month, and category breakdown, split by person (couple) or by expense / income (personal)
 - **Recurring entries**: monthly bills like internet or rent, or a monthly salary, are recorded automatically on their due day, in either book
 - **Note memory**: each category offers its most-used notes as one-tap chips, and typing suggests matching notes you've written before
-- **Home screen widgets**: 个人账本 and 双人账本 widgets show this month's totals, with buttons that open the editor directly
+- **Home screen widgets**: 个人账本 and 双人账本 widgets (4×2 and 4×1) show this month's totals, with buttons that open the editor directly
 - **Quick bar order**: drag categories in Settings to reorder them
 - **Colors**: pick the colors for 我 / TA and 支出 / 收入 in Settings
 - **Month picker**: tap the month at the top to jump to any month of any year; each cell shows how much was spent

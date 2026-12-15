@@ -36,10 +36,14 @@ final class LedgerWidgets {
 
     static void refreshAll(Context ctx) {
         AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
-        int[] mine = mgr.getAppWidgetIds(new ComponentName(ctx, MineWidget.class));
-        if (mine.length > 0) mgr.updateAppWidget(mine, mineViews(ctx));
-        int[] couple = mgr.getAppWidgetIds(new ComponentName(ctx, CoupleWidget.class));
-        if (couple.length > 0) mgr.updateAppWidget(couple, coupleViews(ctx));
+        int[] ids = mgr.getAppWidgetIds(new ComponentName(ctx, MineWidget.class));
+        if (ids.length > 0) mgr.updateAppWidget(ids, mineViews(ctx, false));
+        ids = mgr.getAppWidgetIds(new ComponentName(ctx, MineWidgetSmall.class));
+        if (ids.length > 0) mgr.updateAppWidget(ids, mineViews(ctx, true));
+        ids = mgr.getAppWidgetIds(new ComponentName(ctx, CoupleWidget.class));
+        if (ids.length > 0) mgr.updateAppWidget(ids, coupleViews(ctx, false));
+        ids = mgr.getAppWidgetIds(new ComponentName(ctx, CoupleWidgetSmall.class));
+        if (ids.length > 0) mgr.updateAppWidget(ids, coupleViews(ctx, true));
     }
 
     /* ---------- 数据 ---------- */
@@ -96,9 +100,9 @@ final class LedgerWidgets {
         return PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    /* ---------- 个人账本 ---------- */
+    /* ---------- 个人账本（small = 4x1：没有标题行，只有两个数和两个按钮） ---------- */
 
-    static RemoteViews mineViews(Context ctx) {
+    static RemoteViews mineViews(Context ctx, boolean small) {
         JSONObject d = data(ctx);
         long out = amount(d, "mine", "out");
         long in = amount(d, "mine", "in");
@@ -106,10 +110,15 @@ final class LedgerWidgets {
         int cOut = color(d, "out", "#ef7d3c");
         int cIn = color(d, "in", "#17a673");
 
-        RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_mine);
-        v.setTextViewText(R.id.w_title, monthLabel() + " 结余");
-        v.setTextViewText(R.id.w_total, money(bal));
-        v.setTextColor(R.id.w_total, bal < 0 ? Color.parseColor("#e0475a") : bal > 0 ? cIn : Color.parseColor("#7a8095"));
+        RemoteViews v = new RemoteViews(ctx.getPackageName(), small ? R.layout.widget_mine_small : R.layout.widget_mine);
+        if (small) {
+            v.setTextViewText(R.id.w_left_label, monthLabel() + "支出");
+            v.setTextViewText(R.id.w_right_label, "收入");
+        } else {
+            v.setTextViewText(R.id.w_title, monthLabel() + " 结余");
+            v.setTextViewText(R.id.w_total, money(bal));
+            v.setTextColor(R.id.w_total, bal < 0 ? Color.parseColor("#e0475a") : bal > 0 ? cIn : Color.parseColor("#7a8095"));
+        }
         v.setTextViewText(R.id.w_left, money(out));
         v.setTextViewText(R.id.w_right, money(in));
         v.setTextColor(R.id.w_left_label, cOut);
@@ -122,9 +131,9 @@ final class LedgerWidgets {
         return v;
     }
 
-    /* ---------- 双人账本 ---------- */
+    /* ---------- 双人账本（small = 4x1：没有标题行和比例条） ---------- */
 
-    static RemoteViews coupleViews(Context ctx) {
+    static RemoteViews coupleViews(Context ctx, boolean small) {
         JSONObject d = data(ctx);
         long me = amount(d, "couple", "me");
         long ta = amount(d, "couple", "ta");
@@ -133,16 +142,18 @@ final class LedgerWidgets {
         String nMe = name(d, "me", "我");
         String nTa = name(d, "ta", "TA");
 
-        RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_couple);
-        v.setTextViewText(R.id.w_title, monthLabel() + " 一共");
-        v.setTextViewText(R.id.w_total, money(me + ta));
+        RemoteViews v = new RemoteViews(ctx.getPackageName(), small ? R.layout.widget_couple_small : R.layout.widget_couple);
+        if (!small) {
+            v.setTextViewText(R.id.w_title, monthLabel() + " 一共");
+            v.setTextViewText(R.id.w_total, money(me + ta));
+            v.setImageViewBitmap(R.id.w_bar, splitBar(ctx, me, ta, cMe, cTa));
+        }
         v.setTextViewText(R.id.w_left_label, nMe);
         v.setTextViewText(R.id.w_right_label, nTa);
         v.setTextColor(R.id.w_left_label, cMe);
         v.setTextColor(R.id.w_right_label, cTa);
         v.setTextViewText(R.id.w_left, money(me));
         v.setTextViewText(R.id.w_right, money(ta));
-        v.setImageViewBitmap(R.id.w_bar, splitBar(ctx, me, ta, cMe, cTa));
         v.setTextViewText(R.id.w_btn_left_text, nMe + "付了");
         v.setTextViewText(R.id.w_btn_right_text, nTa + "付了");
         v.setInt(R.id.w_btn_left_bg, "setColorFilter", cMe);
