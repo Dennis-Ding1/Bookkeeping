@@ -3,10 +3,12 @@ import { App } from '@capacitor/app';
 import { Share } from '@capacitor/share';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { version as APP_VERSION } from '../package.json';
+import * as Cloud from './cloud.js';
 
 /** 应用内更新的原生部分（android/.../ApkUpdaterPlugin.java） */
 const ApkUpdater = registerPlugin('ApkUpdater');
 const LedgerWidget = registerPlugin('LedgerWidget');
+const SecureStore = registerPlugin('SecureStore');
 
 /* ------------------------------------------------------------------ *
  * 数据模型
@@ -139,6 +141,7 @@ let state = load();
 const save = () => {
   localStorage.setItem(STORE_KEY, JSON.stringify(state));
   pushWidget();
+  markCloudDirty();
 };
 
 const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -957,6 +960,7 @@ function renderSettings() {
         <button class="secondary" data-action="import">导入备份</button>
       </div>
     </section>
+    ${cloudCard()}
     ${updateCard()}
     <button class="text-danger" data-action="wipe">清空所有数据</button>
     <div class="version">记账 v${APP_VERSION}</div>`;
@@ -1439,10 +1443,242 @@ function mergeImport(text, silent = false) {
   save();
   runRecurring();
   render();
+  if (!silent) toast(changedText(changed) ? `导入完成：新增或更新 ${changedText(changed)}` : '导入完成：没有新记录');
+  return changed;
+}
+
+function changedText(changed) {
   const parts = [];
   if (changed.mine) parts.push(`个人 ${changed.mine} 条`);
   if (changed.records) parts.push(`双人 ${changed.records} 条`);
-  if (!silent) toast(parts.length ? `导入完成：新增或更新 ${parts.join('、')}` : '导入完成：没有新记录');
+  return parts.join('、');
+}
+
+/* ------------------------------------------------------------------ *
+ * 云端备份（加密后存进自己的 GitHub 私有仓库，见 cloud.js）
+ *
+ * 开启后完全自动：改了账 20 秒后、App 切到后台时、每天第一次打开时备份。
+ * 备份前先看云端是不是被别的手机写过（换了新手机），是就先合并进来再写，不会覆盖掉。
+ * token 和密钥放在手机的系统加密存储里（SecureStorePlugin），不放在页面数据里。
+ * ------------------------------------------------------------------ */
+
+const CLOUD_KEY = 'couple-ledger-cloud';
+const cloud = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(CLOUD_KEY)) || {};
+  } catch {
+    return {};
+  }
+})();
+let cloudBusy = false;
+let cloudForm = {};
+let cloudTimer;
+
+function saveCloudMeta() {
+  const { repo, lastAt, lastHash, lastSha, dirty, error } = cloud;
+  localStorage.setItem(CLOUD_KEY, JSON.stringify({ repo, lastAt, lastHash, lastSha, dirty, error }));
+}
+
+/** 加密存储：手机上用系统 Keystore；电脑预览里只是放在 localStorage */
+const secret = {
+  async get(key) {
+    if (Capacitor.isNativePlatform()) return (await SecureStore.get({ key })).value ?? null;
+    return localStorage.getItem('dev-secure-' + key);
+  },
+  async set(key, value) {
+    if (Capacitor.isNativePlatform()) await SecureStore.set({ key, value });
+    else localStorage.setItem('dev-secure-' + key, value);
+  },
+  async remove(key) {
+    if (Capacitor.isNativePlatform()) await SecureStore.remove({ key });
+    else localStorage.removeItem('dev-secure-' + key);
+  },
+};
+
+async function cloudSecret() {
+  try {
+    return JSON.parse(await secret.get('cloud'));
+  } catch {
+    return null;
+  }
+}
+
+function markCloudDirty() {
+  if (!cloud.repo) return;
+  cloud.dirty = true;
+  saveCloudMeta();
+  clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(() => backupNow(), 20000);
+}
+
+const isEmptyLedger = () => !['records', 'recurring', 'mine', 'mineRecurring'].some((k) => state[k].some((r) => !r.deleted));
+
+/** 把云端的数据并进来：本机还是空的（新手机）就连设置一起用云端的，否则按记录合并 */
+function applyBackup(text) {
+  if (isEmptyLedger()) {
+    state = normalize(JSON.parse(text));
+    save();
+    applyTheme();
+    runRecurring();
+    render();
+    return { mine: state.mine.length, records: state.records.length };
+  }
+  return mergeImport(text, true);
+}
+
+function stampText(ms) {
+  const d = new Date(ms);
+  const day = fmtDate(d);
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (day === today()) return `今天 ${hm}`;
+  if (day === fmtDate(new Date(Date.now() - 864e5))) return `昨天 ${hm}`;
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+}
+
+async function backupNow(manual = false, retry = 1) {
+  if (!cloud.repo || cloudBusy) return;
+  clearTimeout(cloudTimer);
+  const sec = await cloudSecret();
+  if (!sec) {
+    cloud.error = '这台手机上的云端备份设置丢了，请关闭后重新开启';
+    saveCloudMeta();
+    refreshCloudUi();
+    return;
+  }
+  cloudBusy = true;
+  refreshCloudUi();
+  let msg = '';
+  try {
+    const remote = await Cloud.readBackup(sec.token, cloud.repo);
+    if (remote && remote.sha !== cloud.lastSha) applyBackup(await Cloud.decrypt(remote.text, sec.key));
+    const hash = await Cloud.sha256(JSON.stringify(state));
+    if (remote && remote.sha === cloud.lastSha && hash === cloud.lastHash) {
+      msg = '云端已经是最新的';
+    } else {
+      const text = await Cloud.encrypt(JSON.stringify({ app: 'couple-ledger', exportedAt: new Date().toISOString(), ...state }), sec.key, sec.salt);
+      cloud.lastSha = await Cloud.writeBackup(sec.token, cloud.repo, text, remote?.sha, `备份 ${today()} ${stampText(Date.now()).slice(-5)}`);
+      cloud.lastHash = hash;
+      msg = '已备份到云端';
+    }
+    Object.assign(cloud, { lastAt: Date.now(), dirty: false, error: '' });
+  } catch (e) {
+    // 同时有别的手机在写：重新读一次再写
+    if ((e.status === 409 || e.status === 422) && retry > 0) {
+      cloudBusy = false;
+      return backupNow(manual, retry - 1);
+    }
+    cloud.error = e.code === 'bad-key' ? '云端的备份是用别的密码加密的' : e.message;
+    msg = '备份失败：' + cloud.error;
+  } finally {
+    cloudBusy = false;
+    saveCloudMeta();
+    refreshCloudUi();
+  }
+  if (manual) toast(msg);
+}
+
+async function enableCloud() {
+  const repo = (cloudForm.repo || '').trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/+$/, '');
+  const token = (cloudForm.token || '').trim();
+  const pw = cloudForm.pw || '';
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return toast('仓库填「用户名/仓库名」');
+  if (!token) return toast('请填 token');
+  if (pw.length < 6) return toast('备份密码至少 6 位');
+  cloudBusy = true;
+  cloud.error = '';
+  refreshCloudUi();
+  try {
+    const info = await Cloud.getRepo(token, repo);
+    if (!info.private) throw new Error('这个仓库是公开的，备份只能放在私有仓库');
+    const remote = await Cloud.readBackup(token, repo);
+    const salt = remote ? Cloud.fileSalt(remote.text) : Cloud.newSalt();
+    const key = await Cloud.deriveKey(pw, salt);
+    const restored = remote ? applyBackup(await Cloud.decrypt(remote.text, key)) : null;
+    await secret.set('cloud', JSON.stringify({ token, key, salt }));
+    Object.assign(cloud, { repo, lastSha: remote?.sha || null, lastHash: null, lastAt: null, dirty: true, error: '' });
+    cloudForm = {};
+    cloudBusy = false;
+    saveCloudMeta();
+    toast(restored && changedText(restored) ? `已从云端恢复 ${changedText(restored)}，云端备份已开启` : '云端备份已开启');
+    await backupNow();
+  } catch (e) {
+    cloud.error = e.code === 'bad-key' ? '密码和云端已有的备份对不上' : e.message;
+  } finally {
+    cloudBusy = false;
+    refreshCloudUi();
+  }
+}
+
+async function restoreCloud() {
+  const sec = await cloudSecret();
+  if (!sec || cloudBusy) return;
+  cloudBusy = true;
+  refreshCloudUi();
+  try {
+    const remote = await Cloud.readBackup(sec.token, cloud.repo);
+    if (!remote) toast('云端还没有备份');
+    else {
+      const changed = applyBackup(await Cloud.decrypt(remote.text, sec.key));
+      toast(changedText(changed) ? `已从云端恢复 ${changedText(changed)}` : '本机已经包含云端的全部记录');
+    }
+  } catch (e) {
+    toast('恢复失败：' + (e.code === 'bad-key' ? '云端的备份是用别的密码加密的' : e.message));
+  } finally {
+    cloudBusy = false;
+    refreshCloudUi();
+  }
+}
+
+async function disableCloud() {
+  if (!confirm('关闭云端备份？云端已有的备份不会删除。')) return;
+  clearTimeout(cloudTimer);
+  await secret.remove('cloud');
+  for (const k of Object.keys(cloud)) delete cloud[k];
+  localStorage.removeItem(CLOUD_KEY);
+  refreshCloudUi();
+}
+
+/** 打开 App、切回前台、切到后台时：有没备份的改动，或者一天没备份了，就备份一次 */
+function cloudTick() {
+  if (cloud.repo && (cloud.dirty || !cloud.lastAt || Date.now() - cloud.lastAt > 864e5)) backupNow();
+}
+
+function refreshCloudUi() {
+  if (ui.page !== 'settings') return;
+  const card = $('#cloud-card');
+  if (card) card.outerHTML = cloudCard();
+}
+
+function cloudCard() {
+  if (!cloud.repo) {
+    const f = cloudForm;
+    const input = (id, label, type, ph) =>
+      `<label class="field-row"><span>${label}</span><input id="cl-${id}" type="${type}" placeholder="${ph}" value="${esc(f[id] || '')}" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>`;
+    return `<section class="card" id="cloud-card">
+      <div class="card-title">云端备份</div>
+      ${input('repo', '仓库', 'text', '用户名/仓库名（私有）')}
+      ${input('token', 'Token', 'password', 'github_pat_…')}
+      ${input('pw', '密码', 'password', '换手机恢复时要用，请记牢')}
+      ${cloud.error ? `<div class="cl-err">${esc(cloud.error)}</div>` : ''}
+      <button class="primary block" data-action="cloud-on" ${cloudBusy ? 'disabled' : ''}>${cloudBusy ? '正在连接…' : '开启云端备份'}</button>
+    </section>`;
+  }
+  const status = cloudBusy
+    ? '正在备份…'
+    : cloud.error
+      ? `<span class="cl-err">备份失败：${esc(cloud.error)}</span>`
+      : cloud.lastAt
+        ? `已备份 · ${stampText(cloud.lastAt)}`
+        : '还没有备份';
+  return `<section class="card" id="cloud-card">
+    <div class="card-title">云端备份 <span class="muted">${esc(cloud.repo)}</span></div>
+    <div class="upd-line">${status}</div>
+    <div class="btn-row">
+      <button class="secondary" data-action="cloud-backup" ${cloudBusy ? 'disabled' : ''}>立即备份</button>
+      <button class="secondary" data-action="cloud-restore" ${cloudBusy ? 'disabled' : ''}>从云端恢复</button>
+    </div>
+    <button class="text-link" data-action="cloud-off">关闭云端备份</button>
+  </section>`;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1831,6 +2067,18 @@ document.addEventListener('click', (e) => {
       applyTheme();
       render();
       break;
+    case 'cloud-on':
+      enableCloud();
+      break;
+    case 'cloud-backup':
+      backupNow(true);
+      break;
+    case 'cloud-restore':
+      restoreCloud();
+      break;
+    case 'cloud-off':
+      disableCloud();
+      break;
     case 'check-update':
       checkUpdate(true);
       break;
@@ -1946,6 +2194,7 @@ document.addEventListener(
 
 document.addEventListener('input', (e) => {
   const t = e.target;
+  if (t.id?.startsWith('cl-')) cloudForm[t.id.slice(3)] = t.value;
   const d = ui.draft;
   if (!d) return;
   if (t.id === 'f-amount') {
@@ -2056,6 +2305,7 @@ document.addEventListener('visibilitychange', () => {
     refreshRecurring();
     takeWidgetAction();
   }
+  cloudTick();
 });
 
 if (Capacitor.isNativePlatform()) {
@@ -2065,6 +2315,7 @@ if (Capacitor.isNativePlatform()) {
     takeWidgetAction();
   });
   LedgerWidget.addListener('action', takeWidgetAction);
+  App.addListener('pause', cloudTick);
 }
 
 applyTheme();
@@ -2072,6 +2323,7 @@ runRecurring();
 render();
 pushWidget();
 takeWidgetAction();
+cloudTick();
 
 // 只在电脑上 npm run dev 预览时：自动合并 shark-import.json（打包时 __DEV__ 是 false，这段会被去掉）
 if (typeof __DEV__ !== 'undefined' && __DEV__) {

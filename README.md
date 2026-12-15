@@ -17,6 +17,7 @@ A simple Android expense tracker with two books: a **couple book** that shows ho
 - **Note memory**: each category offers its most-used notes as one-tap chips, and typing suggests matching notes you've written before
 - **Home screen widgets**: 个人账本 and 双人账本 widgets (4×2 and 4×1) show this month's totals, with buttons that open the editor directly
 - **Quick bar order**: drag categories in Settings to reorder them
+- **Encrypted cloud backup**: backs up silently to your own private GitHub repo (AES-GCM, key derived from a backup password; token and key kept in Android Keystore-backed storage)
 - **Colors**: pick the colors for 我 / TA and 支出 / 收入 in Settings
 - **Month picker**: tap the month at the top to jump to any month of any year; each cell shows how much was spent
 - **Stats by month or year**: daily bars for a month, monthly bars for a year, press and slide on the chart to read each bar, category ranking with drill-down
@@ -82,3 +83,14 @@ Tech stack: vanilla JavaScript, esbuild, Capacitor.
 ## Author
 
 Dennis-Ding1
+
+## Cloud backup setup
+
+1. Create a **private** repository on GitHub, e.g. `Bookkeeping-backup` (leave it empty).
+2. Create a fine-grained personal access token: GitHub → Settings → Developer settings → Fine-grained tokens.
+   Repository access: only that backup repo. Permissions: **Contents: Read and write**.
+3. In the app: Settings → 云端备份, fill in `owner/repo`, the token and a backup password.
+
+The password is never stored or uploaded. Without it the backup can't be decrypted, so keep it in a password manager.
+On a new phone, fill in the same three values and the app restores from the cloud.
+

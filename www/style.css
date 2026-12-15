@@ -465,3 +465,8 @@ svg.has-sel .bar-g:not(.sel) { opacity: 0.28; }
 /* 个人支出详情：右上角的「同步到双人」 */
 .head-link { flex: none; padding: 5px 10px; border-radius: 99px; background: var(--bg); color: var(--sub); font-size: 12px; white-space: nowrap; }
 .head-link:active { background: var(--line); }
+
+/* 云端备份 */
+.cl-err { color: var(--danger); font-size: 13px; margin: 4px 0 6px; }
+.text-link { display: block; margin: 12px auto 0; color: var(--sub); font-size: 13px; padding: 4px 12px; }
+#cloud-card .field-row span { width: 52px; }
