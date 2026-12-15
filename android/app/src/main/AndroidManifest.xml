@@ -24,6 +24,20 @@
 
         </activity>
 
+        <!-- 桌面小组件 -->
+        <receiver android:name=".MineWidget" android:label="@string/widget_mine_name" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mine_info" />
+        </receiver>
+        <receiver android:name=".CoupleWidget" android:label="@string/widget_couple_name" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_couple_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

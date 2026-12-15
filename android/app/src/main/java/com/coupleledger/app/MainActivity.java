@@ -9,6 +9,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(ApkUpdaterPlugin.class); // 应用内更新
+        registerPlugin(LedgerWidgetPlugin.class); // 桌面小组件
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

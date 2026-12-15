@@ -6,6 +6,7 @@ import { version as APP_VERSION } from '../package.json';
 
 /** 应用内更新的原生部分（android/.../ApkUpdaterPlugin.java） */
 const ApkUpdater = registerPlugin('ApkUpdater');
+const LedgerWidget = registerPlugin('LedgerWidget');
 
 /* ------------------------------------------------------------------ *
  * 数据模型
@@ -135,7 +136,10 @@ function load() {
 }
 
 let state = load();
-const save = () => localStorage.setItem(STORE_KEY, JSON.stringify(state));
+const save = () => {
+  localStorage.setItem(STORE_KEY, JSON.stringify(state));
+  pushWidget();
+};
 
 const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 /** 浅色底：主色和白色按 12% 混合 */
@@ -976,7 +980,7 @@ function renderCats() {
     <section class="card">
       <div class="card-title">快捷栏</div>
       <div class="quick-preview">${
-        quick.length ? quick.map((id) => catOf(id)).map((c) => `<span>${c.icon}<small>${esc(c.name)}</small></span>`).join('') : '<em>还没有选，点下面的分类加入</em>'
+        quick.length ? quick.map((id) => `<span data-qid="${esc(id)}">${catOf(id).icon}<small>${esc(catOf(id).name)}</small></span>`).join('') : '<em>还没有选，点下面的分类加入</em>'
       }</div>
     </section>
     <section class="card">
@@ -1849,6 +1853,53 @@ document.addEventListener('pointermove', (e) => {
   }
 });
 
+/* 快捷栏拖动排序：按住一个分类拖到别的位置，松手保存 */
+let qDrag = null;
+function qDragPlace(e) {
+  const el = qDrag.el;
+  el.style.transform = 'none';
+  const r = el.getBoundingClientRect();
+  el.style.transform = `translate(${e.clientX - qDrag.offX - r.left}px, ${e.clientY - qDrag.offY - r.top}px) scale(1.12)`;
+}
+document.addEventListener('pointerdown', (e) => {
+  const el = e.target.closest('.quick-preview [data-qid]');
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  qDrag = { el, x: e.clientX, y: e.clientY, offX: e.clientX - r.left, offY: e.clientY - r.top, active: false };
+});
+document.addEventListener('pointermove', (e) => {
+  if (!qDrag) return;
+  if (!qDrag.active) {
+    if (Math.hypot(e.clientX - qDrag.x, e.clientY - qDrag.y) < 5) return;
+    qDrag.active = true;
+    qDrag.el.classList.add('dragging');
+    qDrag.el.parentElement.classList.add('sorting');
+    navigator.vibrate?.(10);
+  }
+  const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.quick-preview [data-qid]');
+  if (over && over !== qDrag.el) {
+    const box = over.parentElement;
+    const items = [...box.children];
+    box.insertBefore(qDrag.el, items.indexOf(qDrag.el) < items.indexOf(over) ? over.nextSibling : over);
+  }
+  qDragPlace(e);
+});
+['pointerup', 'pointercancel'].forEach((t) =>
+  document.addEventListener(t, () => {
+    if (!qDrag) return;
+    const { el, active } = qDrag;
+    qDrag = null;
+    if (!active) return;
+    const box = el.parentElement;
+    el.classList.remove('dragging');
+    el.style.transform = '';
+    box.classList.remove('sorting');
+    const q = quickOf(ui.catKind);
+    q.splice(0, q.length, ...[...box.children].map((x) => x.dataset.qid));
+    save();
+  })
+);
+
 // 日期条滑到最左边时，继续往前加载
 document.addEventListener(
   'scroll',
@@ -1914,6 +1965,47 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') back();
 });
 
+/* ---------- 桌面小组件 ---------- */
+/** 本月汇总交给原生的小组件（金额是分，已换算成加币） */
+function widgetData() {
+  const m = thisMonth();
+  const inMonth = (r) => !r.deleted && r.date.startsWith(m);
+  const mine = { out: 0, in: 0 };
+  for (const r of mineView()) if (inMonth(r)) mine[r.kind === 'in' ? 'in' : 'out'] += cad(r);
+  const couple = { me: 0, ta: 0 };
+  for (const r of state.records) if (inMonth(r)) couple[r.payer === 'ta' ? 'ta' : 'me'] += cad(r);
+  return { month: m, mine, couple, names: { me: state.settings.names.me || '我', ta: state.settings.names.ta || 'TA' }, colors: { ...state.settings.colors } };
+}
+let widgetTimer;
+function pushWidget() {
+  if (!Capacitor.isNativePlatform()) return;
+  clearTimeout(widgetTimer);
+  widgetTimer = setTimeout(() => LedgerWidget.update(widgetData()).catch(() => {}), 300);
+}
+
+/** 从小组件点进来：com.coupleledger.app://open?book=mine 或 ://new?book=couple&who=me */
+function openFromWidget(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return;
+  }
+  const book = u.searchParams.get('book');
+  if (u.protocol !== 'com.coupleledger.app:' || !BOOK[book]) return;
+  if (ui.draft || ui.picker) closeSheet();
+  ui.page = 'home';
+  ui.book = book;
+  ui.month = thisMonth();
+  ui.filter = null;
+  localStorage.setItem(BOOK_KEY, book);
+  runRecurring();
+  render();
+  window.scrollTo(0, 0);
+  const who = u.searchParams.get('who');
+  if (u.hostname === 'new' && ['me', 'ta', 'out', 'in'].includes(who)) openEditor(book, who);
+}
+
 function refreshRecurring() {
   if (runRecurring()) render();
 }
@@ -1924,11 +2016,14 @@ document.addEventListener('visibilitychange', () => {
 if (Capacitor.isNativePlatform()) {
   App.addListener('backButton', back);
   App.addListener('resume', refreshRecurring);
+  App.addListener('appUrlOpen', (e) => openFromWidget(e.url));
 }
 
 applyTheme();
 runRecurring();
 render();
+pushWidget();
+if (Capacitor.isNativePlatform()) App.getLaunchUrl().then((r) => r?.url && openFromWidget(r.url)).catch(() => {});
 
 // 只在电脑上 npm run dev 预览时：自动合并 shark-import.json（打包时 __DEV__ 是 false，这段会被去掉）
 if (typeof __DEV__ !== 'undefined' && __DEV__) {
