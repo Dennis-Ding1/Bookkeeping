@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 和页面背景色一样：状态栏、手势条后面露出来的颜色 -->
+    <color name="app_bg">#F4F5F9</color>
+</resources>

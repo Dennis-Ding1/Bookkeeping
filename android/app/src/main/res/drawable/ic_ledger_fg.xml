@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 图标前景：一张白色小票（锯齿底边），上面的横线是镂空的，主题图标（单色）下也看得清 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <group android:translateX="25.2" android:translateY="24.7" android:scaleX="2.4" android:scaleY="2.4">
-        <path android:fillColor="#FFFFFF"
-            android:pathData="M12,21.35l-1.45,-1.32C5.4,15.36 2,12.28 2,8.5 2,5.42 4.42,3 7.5,3c1.74,0 3.41,0.81 4.5,2.09C13.09,3.81 14.76,3 16.5,3 19.58,3 22,5.42 22,8.5c0,3.78 -3.4,6.86 -8.55,11.54L12,21.35z" />
-        <path android:fillColor="#EC5A96" android:strokeColor="#EC5A96" android:strokeWidth="0.1"
-            android:pathData="M9.2,7.2h1.3l1.5,2.4l1.5,-2.4h1.3l-1.9,2.9h1.5v0.9h-1.8v0.8h1.8v0.9h-1.8v1.6h-1.2v-1.6h-1.8v-0.9h1.8v-0.8h-1.8v-0.9h1.5z" />
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="1.15" android:scaleY="1.15">
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M41,30H67A5,5 0 0 1 72,35V77L69,74L66,77L63,74L60,77L57,74L54,77L51,74L48,77L45,74L42,77L39,74L36,77V35A5,5 0 0 1 41,30Z M43.8,38.2H54.2A1.8,1.8 0 0 1 54.2,41.8H43.8A1.8,1.8 0 0 1 43.8,38.2Z M43.8,46.2H64.2A1.8,1.8 0 0 1 64.2,49.8H43.8A1.8,1.8 0 0 1 43.8,46.2Z M43.8,54.2H58.2A1.8,1.8 0 0 1 58.2,57.8H43.8A1.8,1.8 0 0 1 43.8,54.2Z M52.5,63.5H63.5A2.5,2.5 0 0 1 63.5,68.5H52.5A2.5,2.5 0 0 1 52.5,63.5Z" />
     </group>
 </vector>

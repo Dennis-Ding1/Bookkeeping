@@ -1,11 +1,11 @@
 {
   "name": "couple-ledger",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "Personal and couple expense tracker",
   "scripts": {
-    "build": "esbuild src/app.js --bundle --minify --target=chrome100 --outfile=www/app.js",
-    "dev": "esbuild src/app.js --bundle --target=chrome100 --outfile=www/app.js --servedir=www --serve=5173 --watch",
+    "build": "esbuild src/app.js --bundle --minify --target=chrome100 --define:__DEV__=false --outfile=www/app.js",
+    "dev": "node scripts/dev.mjs",
     "sync": "npm run build && cap sync android",
     "apk": "npm run sync && cd android && .\\gradlew.bat assembleDebug",
     "release": "npm run sync && cd android && .\\gradlew.bat assembleRelease"

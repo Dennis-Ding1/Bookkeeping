@@ -14,6 +14,8 @@ A simple Android expense tracker with two books: a **couple book** that shows ho
 - **Category library**: 50 built-in expense categories (shared by both books) and 9 income categories; pick your favorites for the quick bar, or add custom ones with your own emoji
 - **Charts**: monthly trend, cumulative spending for the month, and category breakdown, split by person (couple) or by expense / income (personal)
 - **Recurring entries**: monthly bills like internet or rent, or a monthly salary, are recorded automatically on their due day, in either book
+- **Note memory**: each category offers its most-used notes as one-tap chips, and typing suggests matching notes you've written before
+- **Colors**: pick the colors for 我 / TA and 支出 / 收入 in Settings
 - **Month picker**: tap the month at the top to jump to any month of any year; each cell shows how much was spent
 - **Stats by month or year**: daily bars for a month, monthly bars for a year, press and slide on the chart to read each bar, category ranking with drill-down
 - **Backup**: export / import JSON covering both books; imports merge by record instead of overwriting
@@ -23,7 +25,7 @@ A simple Android expense tracker with two books: a **couple book** that shows ho
 
 ```bash
 npm install
-npm run dev      # browser preview at http://localhost:5173
+npm run dev      # browser preview at http://localhost:5173 (auto-merges shark-import.json if present)
 npm run build    # bundle www/app.js
 ```
 

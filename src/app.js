@@ -37,7 +37,7 @@ const CAT_LIBRARY = lib([
   ['餐饮', [['meal', '吃饭', '🍜'], ['breakfast', '早餐', '🥐'], ['takeout', '外卖', '🛵'], ['grocery', '买菜', '🥬'], ['snack', '零食', '🍪'], ['drink', '饮品', '🧋'], ['coffee', '咖啡', '☕'], ['fruit', '水果', '🍎'], ['alcohol', '酒水', '🍺']]],
   ['交通', [['traffic', '交通', '🚗'], ['transport', '公交地铁', '🚇'], ['taxi', '打车', '🚕'], ['car', '加油', '⛽'], ['parking', '停车', '🅿️'], ['carcare', '养车', '🔧'], ['flight', '机票', '✈️'], ['train', '火车', '🚄']]],
   ['购物', [['shopping', '购物', '🛍️'], ['clothes', '衣服', '👕'], ['shoes', '鞋包', '👟'], ['digital', '数码', '📱'], ['furniture', '家居', '🛋️'], ['daily', '日用', '🧻'], ['beauty', '美妆', '💄']]],
-  ['居住账单', [['housing', '房租', '🏠'], ['bills', '水电', '💡'], ['internet', '网费', '📶'], ['phone', '话费', '📞'], ['subscription', '会员订阅', '📺'], ['insurance', '保险', '🛡️']]],
+  ['居住账单', [['housing', '房租', '🏠'], ['bills', '水电网', '💡'], ['phone', '话费', '📞'], ['subscription', '会员订阅', '📺'], ['insurance', '保险', '🛡️']]],
   ['娱乐', [['fun', '娱乐', '🎬'], ['movie', '电影', '🍿'], ['game', '游戏', '🎮'], ['sport', '运动', '🏸'], ['gym', '健身', '💪'], ['travel', '旅行', '🧳'], ['hotel', '酒店', '🏨']]],
   ['人情', [['gift', '礼物', '🎁'], ['redpacket', '红包', '🧧'], ['treat', '请客', '🥂'], ['family', '家人', '👪'], ['donate', '捐赠', '💝']]],
   ['其他', [['health', '医疗', '💊'], ['pet', '宠物', '🐱'], ['study', '学习', '📚'], ['haircut', '理发', '💇'], ['express', '快递', '📦'], ['repair', '维修', '🛠️'], ['cash', '取现', '🏧'], ['other', '其他', '🔖']]],
@@ -56,6 +56,14 @@ const SYM = { CAD: '$', CNY: '¥' };
 const COLOR = { me: '#3b7cf0', ta: '#ec5a96', out: '#ef7d3c', in: '#17a673', own: '#ef7d3c', shared: '#3b7cf0' };
 const KIND_NAME = { out: '支出', in: '收入' };
 
+/** 账本配色：双人账本的「我 / TA」，个人账本的「支出 / 收入」，在设置里换 */
+const PALETTE = ['#3b7cf0', '#4f5bd5', '#7a5af5', '#ec5a96', '#e5484d', '#ef7d3c', '#e0a100', '#17a673', '#0e9fa0', '#8b6a4f', '#5b6478'];
+const DEFAULT_COLORS = { me: '#3b7cf0', ta: '#ec5a96', out: '#ef7d3c', in: '#17a673' };
+const COLOR_ROLES = [
+  ['couple', '双人账本', [['me', null], ['ta', null]]],
+  ['mine', '个人账本', [['out', '支出'], ['in', '收入']]],
+];
+
 function defaultState() {
   return {
     version: 4,
@@ -66,6 +74,7 @@ function defaultState() {
       incomeQuickCats: [...DEFAULT_INCOME_QUICK],
       customCats: [],
       syncMine: true,
+      colors: { ...DEFAULT_COLORS },
     },
     records: [],
     recurring: [],
@@ -88,6 +97,11 @@ const validMineRule = (r) => isRuleBase(r) && isKind(r.kind);
 const strList = (v, fallback) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [...fallback]);
 const listOf = (v, valid) => (Array.isArray(v) ? v.filter(valid) : []);
 
+/** 旧分类 id → 现在的 id（网费合并进了水电网） */
+const CAT_ALIAS = { internet: 'bills' };
+const unalias = (r) => (CAT_ALIAS[r?.category] ? { ...r, category: CAT_ALIAS[r.category] } : r);
+const unaliasList = (v) => (Array.isArray(v) ? [...new Set(v.map((id) => CAT_ALIAS[id] || id))] : v);
+
 function normalize(s) {
   const d = defaultState();
   const st = s?.settings || {};
@@ -97,15 +111,16 @@ function normalize(s) {
     settings: {
       names: { ...d.settings.names, ...(st.names || {}) },
       rate: Number.isFinite(rate) && rate > 0 ? rate : DEFAULT_RATE,
-      quickCats: strList(st.quickCats, DEFAULT_QUICK),
+      quickCats: strList(unaliasList(st.quickCats), DEFAULT_QUICK),
       incomeQuickCats: strList(st.incomeQuickCats, DEFAULT_INCOME_QUICK),
       customCats: listOf(st.customCats, (c) => c && typeof c.id === 'string' && c.name),
       syncMine: st.syncMine !== false,
+      colors: Object.fromEntries(Object.entries(DEFAULT_COLORS).map(([k, v]) => [k, /^#[0-9a-f]{6}$/i.test(st.colors?.[k] || '') ? st.colors[k] : v])),
     },
-    records: listOf(s?.records, validRecord),
-    recurring: listOf(s?.recurring, validRule),
-    mine: listOf(s?.mine, validMine),
-    mineRecurring: listOf(s?.mineRecurring, validMineRule),
+    records: listOf(s?.records, validRecord).map(unalias),
+    recurring: listOf(s?.recurring, validRule).map(unalias),
+    mine: listOf(s?.mine, validMine).map(unalias),
+    mineRecurring: listOf(s?.mineRecurring, validMineRule).map(unalias),
   };
 }
 
@@ -121,6 +136,23 @@ function load() {
 
 let state = load();
 const save = () => localStorage.setItem(STORE_KEY, JSON.stringify(state));
+
+const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+/** 浅色底：主色和白色按 12% 混合 */
+const soft = (h) => '#' + hexRgb(h).map((c) => Math.round(255 - (255 - c) * 0.12).toString(16).padStart(2, '0')).join('');
+
+function applyTheme() {
+  const c = state.settings.colors;
+  const root = document.documentElement.style;
+  for (const k of ['me', 'ta', 'out', 'in']) {
+    COLOR[k] = c[k];
+    root.setProperty(`--${k}`, c[k]);
+    root.setProperty(`--${k}-soft`, soft(c[k]));
+    root.setProperty(`--${k}-rgb`, hexRgb(c[k]).join(','));
+  }
+  COLOR.own = c.out;
+  COLOR.shared = c.me;
+}
 
 /** 每个账本的记录和每月固定规则 */
 const BOOK = {
@@ -338,6 +370,7 @@ function render() {
   }
   $('#tabbar').innerHTML = bar;
   centerStrip('period-strip');
+  if (ui.page === 'stats' && ui.stat.sel != null) applyBarSel();
 }
 
 function go(page) {
@@ -362,7 +395,7 @@ function pickerHtml() {
   const sums = Array(12).fill(0);
   for (const r of recs) if (r.date.startsWith(y)) sums[Number(r.date.slice(5, 7)) - 1] += cad(r);
   const max = Math.max(1, ...sums);
-  const rgb = ui.book === 'mine' ? '239,125,60' : '59,124,240';
+  const rgb = hexRgb(ui.book === 'mine' ? COLOR.out : COLOR.me).join(',');
   let years = '';
   for (let i = Number(first); i <= Number(thisYear()); i++) {
     years += `<button class="pill wide ${String(i) === y ? 'on' : ''}" data-action="pick-year" data-v="${i}"><small>${String(i) === thisYear() ? '今年' : '&nbsp;'}</small><b>${i}</b><em>年</em></button>`;
@@ -379,7 +412,6 @@ function pickerHtml() {
     <div class="sheet-body">
       <div class="strip year-strip" id="year-strip">${years}</div>
       <div class="month-grid">${cells}</div>
-      <div class="hint center">格子里是那个月的${ui.book === 'mine' ? '支出' : '花费'}，颜色越深花得越多</div>
     </div>
     <div class="sheet-actions">
       <button class="secondary" data-action="pick-month" data-v="all">全部记录</button>
@@ -461,7 +493,7 @@ function renderCoupleHome() {
     </section>`;
 
   const rows = recs.filter((r) => !ui.filter || r.payer === ui.filter);
-  if (!rows.length) return summary + `<div class="empty">${live().length ? '这段时间没有记录' : '点下面的按钮，记第一笔'}</div>` + moreMonth();
+  if (!rows.length) return summary + `<div class="empty">${live().length ? '这段时间没有记录' : '还没有记录'}</div>` + moreMonth();
 
   const filterBar = ui.filter
     ? `<div class="filter-bar">只看 <b class="${ui.filter}">${nm(ui.filter)}</b> 付的 <button data-action="filter" data-p="${ui.filter}">显示全部</button></div>`
@@ -512,7 +544,7 @@ function renderMineHome() {
     </section>`;
 
   const rows = recs.filter((r) => !ui.filter || r.kind === ui.filter);
-  if (!rows.length) return summary + `<div class="empty">${all.length ? '这段时间没有记录' : '点下面的按钮，记第一笔'}</div>` + moreMonth();
+  if (!rows.length) return summary + `<div class="empty">${all.length ? '这段时间没有记录' : '还没有记录'}</div>` + moreMonth();
 
   const filterBar = ui.filter
     ? `<div class="filter-bar">只看 <b class="${ui.filter}">${KIND_NAME[ui.filter]}</b> <button data-action="filter" data-p="${ui.filter}">显示全部</button></div>`
@@ -727,11 +759,59 @@ function statHeadHtml() {
     ${balance}`;
 }
 
+/**
+ * 折线图（按年看：每个月一个点）。和柱状图共用触摸选中：横向位置对应同样的格子。
+ * 只有一条线时下面铺一层淡色，看起来更清楚。
+ */
+let lineGeo = null;
+function lineChart(vals, keys, b, avg) {
+  const W = 340, H = 168, L = 40, R = 6, T = 14, B = 22;
+  const pw = W - L - R, ph = H - T - B;
+  const slot = pw / b.n;
+  const shown = (i) => i < b.elapsed;
+  const max = niceMax(Math.max(1, ...vals.flatMap((v, i) => (shown(i) ? keys.map((k) => v[k]) : []))));
+  const x = (i) => L + (i + 0.5) * slot;
+  const y = (v) => T + ph - (v / max) * ph;
+  lineGeo = { x, y, T, ph, vals, keys, shown };
+
+  let g = '<defs>' + keys.map((k) => `<linearGradient id="fill-${k}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${COLOR[k]}" stop-opacity="${keys.length > 1 ? 0.12 : 0.22}"/><stop offset="1" stop-color="${COLOR[k]}" stop-opacity="0"/></linearGradient>`).join('') + '</defs>';
+  for (const f of [0, 0.5, 1]) {
+    const yy = y(max * f);
+    g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" class="grid"/><text x="${L - 6}" y="${yy + 4}" class="axis" text-anchor="end">${moneyShort(max * f)}</text>`;
+  }
+  for (let i = 0; i < b.n; i++) {
+    const t = b.tick(i);
+    if (t) g += `<text x="${x(i).toFixed(1)}" y="${H - 6}" class="axis" text-anchor="middle">${t}</text>`;
+  }
+  if (avg > 0) {
+    const ay = y(avg);
+    g += `<line x1="${L}" x2="${W - R}" y1="${ay}" y2="${ay}" class="avg"/><text x="${W - R}" y="${ay - 4}" class="axis avg-t" text-anchor="end">${b.unitName}</text>`;
+  }
+  const idx = vals.map((_, i) => i).filter(shown);
+  for (const k of keys) {
+    if (!idx.length) break;
+    const pts = idx.map((i) => [x(i), y(vals[i][k])]);
+    const line = pts.map((pt, j) => (j ? 'L' : 'M') + pt[0].toFixed(1) + ' ' + pt[1].toFixed(1)).join('');
+    g += `<path d="${line}L${pts[pts.length - 1][0].toFixed(1)} ${T + ph}L${pts[0][0].toFixed(1)} ${T + ph}Z" fill="url(#fill-${k})"/>`;
+    g += `<path d="${line}" class="line" stroke="${COLOR[k]}"/>`;
+    g += pts.map((pt) => `<circle cx="${pt[0].toFixed(1)}" cy="${pt[1].toFixed(1)}" r="2.6" fill="${COLOR[k]}" class="pt"/>`).join('');
+  }
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" data-bars="1" data-mode="line" data-l="${L}" data-pw="${pw}" data-w="${W}" data-n="${b.n}">${g}<g class="cursor"></g><rect x="${L}" y="0" width="${pw}" height="${H}" fill="transparent"/></svg></div>`;
+}
+
 function applyBarSel() {
   const svg = document.querySelector('svg[data-bars]');
-  if (svg) {
-    svg.classList.toggle('has-sel', ui.stat.sel != null);
-    svg.querySelectorAll('.bar-g').forEach((g) => g.classList.toggle('sel', Number(g.dataset.i) === ui.stat.sel));
+  const sel = ui.stat.sel;
+  if (svg && svg.dataset.mode === 'line') {
+    const g = lineGeo;
+    svg.querySelector('.cursor').innerHTML =
+      sel == null
+        ? ''
+        : `<line x1="${g.x(sel)}" x2="${g.x(sel)}" y1="${g.T}" y2="${g.T + g.ph}" class="crosshair"/>` +
+          (g.shown(sel) ? g.keys.map((k) => `<circle cx="${g.x(sel)}" cy="${g.y(g.vals[sel][k])}" r="5" fill="${COLOR[k]}" class="dot"/>`).join('') : '');
+  } else if (svg) {
+    svg.classList.toggle('has-sel', sel != null);
+    svg.querySelectorAll('.bar-g').forEach((g) => g.classList.toggle('sel', Number(g.dataset.i) === sel));
   }
   const head = $('#stat-head');
   if (head) head.innerHTML = statHeadHtml();
@@ -808,7 +888,7 @@ function renderStats() {
               <span class="cbar-sub">${sub}<span class="chev">${open ? '收起' : '明细'}</span></span>
             </span>
           </button>
-          ${open ? `<div class="crow-list">${r.list.sort(byNewest).map(renderRow).join('')}</div>` : ''}`;
+          ${open ? `<div class="crow-list">${r.list.sort((a, b2) => cad(b2) - cad(a) || byNewest(a, b2)).map(renderRow).join('')}</div>` : ''}`;
         })
         .join('')
     : `<div class="empty small">这段时间没有${mine ? KIND_NAME[s.kind] : '记录'}</div>`;
@@ -820,8 +900,7 @@ function renderStats() {
     <section class="card stat-card">
       ${mine ? `<div class="mini-seg stat-kind">${['out', 'in'].map((k) => `<button class="${s.kind === k ? 'on' : ''}" data-action="stat-kind" data-v="${k}">${KIND_NAME[k]}</button>`).join('')}</div>` : ''}
       <div class="stat-head" id="stat-head">${statHeadHtml()}</div>
-      ${barChart(vals, keys, b, avg)}
-      <div class="hint chart-hint">在图上按住左右滑，查看每${s.unit === 'year' ? '个月' : '天'}的金额</div>
+      ${s.unit === 'year' ? lineChart(vals, keys, b, avg) : barChart(vals, keys, b, avg)}
     </section>
     <section class="card"><div class="card-title">分类排行 <span class="muted">${period.length} 笔</span></div>
       ${catLegend}
@@ -850,24 +929,33 @@ function renderSettings() {
         <span>双人账本里「${nm('me')}付了」的，自动算进个人账本</span>
         <input type="checkbox" data-setting="sync-mine" ${state.settings.syncMine ? 'checked' : ''} /><i></i>
       </label>
-      <div class="hint">不是复制一份：在双人账本里改了或删了，个人账本会跟着变，不会重复。</div>
+    </section>
+    <section class="card">
+      <div class="card-title">主题色</div>
+      ${COLOR_ROLES.map(
+        ([, title, roles]) => `<div class="color-group"><div class="lib-title">${title}</div>${roles
+          .map(
+            ([k, label]) => `<div class="color-row"><span class="color-name" style="color:${COLOR[k]}">${label || esc(state.settings.names[k])}</span><div class="swatches">${PALETTE.map(
+              (c) => `<button class="swatch ${c === state.settings.colors[k] ? 'on' : ''}" style="--c:${c}" data-action="color" data-k="${k}" data-v="${c}"></button>`
+            ).join('')}</div></div>`
+          )
+          .join('')}</div>`
+      ).join('')}
     </section>
     <section class="card">
       <div class="card-title">汇率</div>
       <label class="field-row"><span>1 加币 =</span><input data-setting="rate" inputmode="decimal" value="${state.settings.rate}" /><em>人民币</em></label>
-      <div class="hint">人民币记录按这个汇率换算成加币统计。改了之后所有人民币记录都会重新换算。</div>
     </section>
     <section class="card">
-      <div class="card-title">备份 <span class="muted">共 ${total} 条，只存在这台手机上</span></div>
+      <div class="card-title">备份 <span class="muted">共 ${total} 条</span></div>
       <div class="btn-row">
         <button class="secondary" data-action="export">导出备份</button>
         <button class="secondary" data-action="import">导入备份</button>
       </div>
-      <div class="hint">卸载 App 会清空数据，建议偶尔导出一份发到微信。导入会和现有记录合并，不会覆盖。两个账本都在同一份备份里。</div>
     </section>
     ${updateCard()}
     <button class="text-danger" data-action="wipe">清空所有数据</button>
-    <div class="version">我们的账本 v${APP_VERSION}</div>`;
+    <div class="version">记账 v${APP_VERSION}</div>`;
 }
 
 function seg(action, options, value, cls = '') {
@@ -878,21 +966,24 @@ function renderCats() {
   const kind = ui.catKind;
   const quick = quickOf(kind);
   const customs = customsOf(kind);
-  const chip = (c) => `<button class="cat-chip ${quick.includes(c.id) ? 'on' : ''}" data-action="toggle-quick" data-id="${esc(c.id)}">${c.icon} ${esc(c.name)}</button>`;
+  const chip = (c) =>
+    `<button class="cat-chip ${quick.includes(c.id) ? 'on' : ''}" data-action="toggle-quick" data-id="${esc(c.id)}">${c.icon} ${esc(c.name)}${
+      c.id.startsWith('c-') ? `<span class="chip-x" data-action="del-custom" data-id="${esc(c.id)}" aria-label="删除">×</span>` : ''
+    }</button>`;
   const groups = [...libraryOf(kind), ...(customs.length ? [{ group: '自定义', items: customs, custom: true }] : [])];
   return `
     ${seg('cat-kind', [['out', '支出分类'], ['in', '收入分类']], kind, 'page-seg')}
     <section class="card">
-      <div class="card-title">快捷栏 <span class="muted">记账时直接显示，按添加顺序排列</span></div>
+      <div class="card-title">快捷栏</div>
       <div class="quick-preview">${
         quick.length ? quick.map((id) => catOf(id)).map((c) => `<span>${c.icon}<small>${esc(c.name)}</small></span>`).join('') : '<em>还没有选，点下面的分类加入</em>'
       }</div>
     </section>
     <section class="card">
-      <div class="card-title">分类库 <span class="muted">点一下加入或移出快捷栏</span></div>
+      <div class="card-title">分类库</div>
       ${groups
         .map(
-          (g) => `<div class="lib-group"><div class="lib-title">${g.group}${g.custom ? '<span class="muted">（长按删除）</span>' : ''}</div><div class="lib-items">${g.items
+          (g) => `<div class="lib-group"><div class="lib-title">${g.group}</div><div class="lib-items">${g.items
             .map(chip)
             .join('')}</div></div>`
         )
@@ -905,7 +996,6 @@ function renderCats() {
         <input id="cc-name" class="cc-name" maxlength="6" placeholder="${kind === 'in' ? '名称，比如：房租收入' : '名称，比如：猫粮'}" />
         <button class="primary small" data-action="add-custom">添加</button>
       </div>
-      <div class="hint">图标可以用手机输入法里的任意表情。新分类会自动加入快捷栏。支出分类两个账本通用。</div>
     </section>`;
 }
 
@@ -928,8 +1018,7 @@ function renderRecurring() {
     : `<div class="empty">还没有每月固定${book === 'mine' ? '收支' : '支出'}</div>`;
   return `${seg('rule-book', [['mine', '个人账本'], ['couple', '双人账本']], book, 'page-seg')}
     ${list}
-    <button class="primary block" data-action="new-rule">＋ 添加每月固定${book === 'mine' ? '收支' : '支出'}</button>
-    <div class="hint center">${book === 'mine' ? '比如工资、房租、会员' : '比如网费、房租、会员'}。到了每月那一天，打开 App 时会自动记上一笔。<br/>已经自动记上的账可以像普通记录一样修改或删除。</div>`;
+    <button class="primary block" data-action="new-rule">＋ 添加每月固定${book === 'mine' ? '收支' : '支出'}</button>`;
 }
 
 /* ------------------------------------------------------------------ *
@@ -949,6 +1038,76 @@ function defaultCat(kind) {
   return quick.includes(lastCat) ? lastCat : quick[0] || (kind === 'in' ? 'other_in' : 'other');
 }
 
+/* 备注记忆：从以前所有记录里找写过的备注
+ *   没在输入时：显示这个分类里常用的备注（用过 2 次以上），点一下直接填上
+ *   输入时：显示包含输入内容的以前的备注（开头就对上的排前面，这个分类常用的排前面）
+ */
+let noteIndex = new Map();
+
+function buildNoteIndex() {
+  noteIndex = new Map();
+  const add = (r) => {
+    const text = (r.note || '').trim();
+    if (!text || r.deleted) return;
+    let e = noteIndex.get(text);
+    if (!e) noteIndex.set(text, (e = { text, n: 0, last: '', cats: new Map() }));
+    e.n++;
+    if (r.date > e.last) e.last = r.date;
+    e.cats.set(r.category, (e.cats.get(r.category) || 0) + 1);
+  };
+  state.records.forEach(add);
+  state.mine.forEach(add);
+}
+
+const newerFirst = (a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0);
+
+function frequentNotes(cat) {
+  return [...noteIndex.values()]
+    .map((e) => ({ ...e, c: e.cats.get(cat) || 0 }))
+    .filter((e) => e.c >= 2)
+    .sort((a, b) => b.c - a.c || newerFirst(a, b))
+    .slice(0, 10)
+    .map((e) => e.text);
+}
+
+function matchingNotes(q, cat) {
+  const ql = q.toLowerCase();
+  const out = [];
+  for (const e of noteIndex.values()) {
+    const tl = e.text.toLowerCase();
+    const pos = tl.indexOf(ql);
+    if (pos < 0 || tl === ql) continue;
+    out.push({ ...e, score: (pos === 0 ? 1e6 : 0) + (e.cats.get(cat) || 0) * 100 + e.n });
+  }
+  return out
+    .sort((a, b) => b.score - a.score || newerFirst(a, b))
+    .slice(0, 8)
+    .map((e) => e.text);
+}
+
+function noteSugsHtml(d) {
+  const q = (d.note || '').trim();
+  const freq = frequentNotes(d.category);
+  if (!q || freq.includes(q)) {
+    return freq.map((t) => `<button class="sug ${t === q ? 'on' : ''}" data-action="note-pick" data-v="${esc(t)}">${esc(t)}</button>`).join('');
+  }
+  return matchingNotes(q, d.category)
+    .map((t) => {
+      const i = t.toLowerCase().indexOf(q.toLowerCase());
+      const html = esc(t.slice(0, i)) + `<b>${esc(t.slice(i, i + q.length))}</b>` + esc(t.slice(i + q.length));
+      return `<button class="sug match" data-action="note-pick" data-v="${esc(t)}">${html}</button>`;
+    })
+    .join('');
+}
+
+function refreshSugs() {
+  const el = $('#note-sugs');
+  if (el && ui.draft) {
+    el.innerHTML = noteSugsHtml(ui.draft);
+    el.scrollLeft = 0;
+  }
+}
+
 /** who：双人账本是付款人 me / ta，个人账本是 out / in */
 function openEditor(book, who, rec) {
   const base = { mode: 'record', book, libOpen: false, calOpen: false };
@@ -961,6 +1120,7 @@ function openEditor(book, who, rec) {
   }
   ui.draft.stripDays = Math.max(60, daysAgo(ui.draft.date) + 14);
   ui.draft.calMonth = ui.draft.date.slice(0, 7);
+  buildNoteIndex();
   renderSheet(true);
 }
 
@@ -969,9 +1129,10 @@ function openRuleEditor(book, rule) {
   if (rule) {
     ui.draft = { ...base, ...rule, amountText: String(rule.amount / 100), isNew: false };
   } else {
-    const owner = book === 'mine' ? { kind: 'out', category: 'housing' } : { payer: 'me', category: 'internet' };
+    const owner = book === 'mine' ? { kind: 'out', category: 'housing' } : { payer: 'me', category: 'bills' };
     ui.draft = { ...base, isNew: true, ...owner, currency: 'CAD', amountText: '', note: '', day: new Date().getDate(), startNext: false };
   }
+  buildNoteIndex();
   renderSheet(true);
 }
 
@@ -1045,14 +1206,6 @@ function dateBlock(d) {
   </div>`;
 }
 
-function ruleHint(d) {
-  const t = new Date().getDate();
-  if (d.day > 28) return `没有 ${d.day} 号的月份，记在月底那天。`;
-  if (!d.isNew) return '修改只影响以后自动记的账。';
-  if (d.startNext) return `从下个月 ${d.day} 号开始自动记。`;
-  return d.day <= t ? `本月 ${d.day} 号已经过了，保存后会马上补记本月这一笔。` : `本月 ${d.day} 号到了就会自动记。`;
-}
-
 function ruleBlock(d) {
   let pills = '';
   for (let i = 1; i <= 31; i++) pills += `<button class="pill ${i === d.day ? 'on' : ''}" data-action="pick-day" data-day="${i}"><small>每月</small><b>${i}</b><em>号</em></button>`;
@@ -1060,7 +1213,6 @@ function ruleBlock(d) {
     <div class="date-head"><span class="date-label">每月 ${d.day} 号自动记</span></div>
     <div class="strip" id="strip">${pills}</div>
     ${d.isNew ? seg('start', [['0', '从本月开始'], ['1', '从下个月开始']], d.startNext ? '1' : '0') : ''}
-    <div class="hint" id="rule-hint">${ruleHint(d)}</div>
   </div>`;
 }
 
@@ -1097,7 +1249,7 @@ function renderSheet(animate = false) {
     return;
   }
   const isRule = d.mode === 'rule';
-  const notePh = isRule ? (draftKind(d) === 'in' ? '名称，比如：工资' : '名称，比如：网费') : '备注（可不填）';
+  const notePh = isRule ? (draftKind(d) === 'in' ? '名称，比如：工资' : '名称，比如：网费') : '备注';
   root.innerHTML = `
     <div class="sheet-backdrop" data-action="close"></div>
     <div class="sheet ${animate ? 'animate' : ''}" role="dialog">
@@ -1114,7 +1266,8 @@ function renderSheet(animate = false) {
         <div class="conv" id="conv">${convText()}</div>
         <div id="cat-area">${catGrid(d)}</div>
         ${isRule ? ruleBlock(d) : dateBlock(d)}
-        <input id="f-note" class="note-input" maxlength="40" placeholder="${notePh}" value="${esc(d.note)}" />
+        <div class="note-sugs" id="note-sugs">${noteSugsHtml(d)}</div>
+        <input id="f-note" class="note-input" maxlength="40" autocomplete="off" placeholder="${notePh}" value="${esc(d.note)}" />
       </div>
       <div class="sheet-actions">
         ${d.isNew ? '' : `<button class="danger" data-action="${isRule ? 'delete-rule' : 'delete'}">${isRule ? '停止' : '删除'}</button>`}
@@ -1238,7 +1391,7 @@ function mergeById(local, incoming) {
   return [[...byId.values()], changed];
 }
 
-function mergeImport(text) {
+function mergeImport(text, silent = false) {
   let incoming;
   try {
     incoming = normalize(JSON.parse(text));
@@ -1260,7 +1413,7 @@ function mergeImport(text) {
   const parts = [];
   if (changed.mine) parts.push(`个人 ${changed.mine} 条`);
   if (changed.records) parts.push(`双人 ${changed.records} 条`);
-  toast(parts.length ? `导入完成：新增或更新 ${parts.join('、')}` : '导入完成：没有新记录');
+  if (!silent) toast(parts.length ? `导入完成：新增或更新 ${parts.join('、')}` : '导入完成：没有新记录');
 }
 
 /* ------------------------------------------------------------------ *
@@ -1368,25 +1521,22 @@ function updateCard() {
     case 'available':
       body = `<div class="upd-line"><b class="new">发现新版本 v${esc(l.version)}</b></div>
         ${l.notes ? `<div class="upd-notes">${esc(l.notes)}</div>` : ''}
-        <button class="primary block" data-action="install-update">下载并安装 · ${mb(l.size || 0)}</button>
-        <div class="hint">在 App 里下载，下完会弹出系统安装界面，点「更新」就行。记录都会保留。</div>`;
+        <button class="primary block" data-action="install-update">下载并安装 · ${mb(l.size || 0)}</button>`;
       break;
     case 'downloading': {
       const pct = upd.total ? Math.round((upd.done / upd.total) * 100) : 0;
-      body = `<div class="upd-line" id="upd-pct">下载中 ${pct}%</div><div class="upd-track"><i id="upd-bar" style="width:${pct}%"></i></div>
-        <div class="hint">下载时可以留在这个页面等一下。</div>`;
+      body = `<div class="upd-line" id="upd-pct">下载中 ${pct}%</div><div class="upd-track"><i id="upd-bar" style="width:${pct}%"></i></div>`;
       break;
     }
     case 'permission':
-      body = `<div class="upd-line"><b class="new">新版本 v${esc(l.version)} 已下载好</b></div>
-        <div class="hint">第一次更新需要允许「我们的账本」安装应用：在刚才打开的设置页里打开开关，回来再点一次下面的按钮。</div>
+      body = `<div class="upd-line"><b class="new">v${esc(l.version)} 已下载，允许安装应用后点安装</b></div>
         <button class="primary block" data-action="install-update">安装</button>`;
       break;
     case 'error':
       body = `<div class="upd-line">检查失败：${esc(upd.error)}</div><button class="secondary block" data-action="check-update">重试</button>`;
       break;
     default:
-      body = `<div class="upd-line">${upd.status === 'latest' ? '已经是最新版本' : '新版本会发布在 GitHub 上'}</div>
+      body = `${upd.status === 'latest' ? '<div class="upd-line">已经是最新版本</div>' : ''}
         <button class="secondary block" data-action="check-update">检查更新</button>`;
   }
   return `<section class="card" id="update-card"><div class="card-title">版本更新 <span class="muted">当前 v${APP_VERSION}</span></div>${body}</section>`;
@@ -1526,6 +1676,7 @@ document.addEventListener('click', (e) => {
       }
       el.parentElement.querySelectorAll('button').forEach((b) => (b.className = b === el ? `on ${v}` : ''));
       $('.sheet-actions .primary').className = `primary ${v}`;
+      refreshSugs();
       break;
     }
     case 'currency':
@@ -1541,6 +1692,12 @@ document.addEventListener('click', (e) => {
       } else {
         el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el));
       }
+      refreshSugs();
+      break;
+    case 'note-pick':
+      d.note = el.dataset.v;
+      $('#f-note').value = d.note;
+      refreshSugs();
       break;
     case 'lib-toggle':
       d.libOpen = !d.libOpen;
@@ -1570,12 +1727,10 @@ document.addEventListener('click', (e) => {
       d.day = Number(el.dataset.day);
       el.parentElement.querySelectorAll('.pill').forEach((b) => b.classList.toggle('on', b === el));
       $('#rule-block .date-label').textContent = `每月 ${d.day} 号自动记`;
-      $('#rule-hint').textContent = ruleHint(d);
       break;
     case 'start':
       d.startNext = el.dataset.v === '1';
       el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el));
-      $('#rule-hint').textContent = ruleHint(d);
       break;
     case 'close':
       closeSheet();
@@ -1609,6 +1764,18 @@ document.addEventListener('click', (e) => {
       render();
       break;
     }
+    case 'del-custom': {
+      const c = state.settings.customCats.find((x) => x.id === el.dataset.id);
+      if (c && confirm(`删除分类「${c.name}」？已经记的账不受影响。`)) {
+        c.hidden = true;
+        c.updatedAt = Date.now();
+        state.settings.quickCats = state.settings.quickCats.filter((x) => x !== c.id);
+        state.settings.incomeQuickCats = state.settings.incomeQuickCats.filter((x) => x !== c.id);
+        save();
+        render();
+      }
+      break;
+    }
     case 'add-custom': {
       const icon = firstGrapheme($('#cc-icon').value) || '🏷️';
       const name = $('#cc-name').value.trim();
@@ -1626,6 +1793,12 @@ document.addEventListener('click', (e) => {
     }
 
     /* 设置 */
+    case 'color':
+      state.settings.colors[el.dataset.k] = el.dataset.v;
+      save();
+      applyTheme();
+      render();
+      break;
     case 'check-update':
       checkUpdate(true);
       break;
@@ -1649,24 +1822,8 @@ document.addEventListener('click', (e) => {
   }
 });
 
-// 长按自定义分类删除
-let pressTimer;
 let barDrag = false;
 document.addEventListener('pointerdown', (e) => {
-  const chip = e.target.closest('.cat-chip');
-  if (chip && chip.dataset.id.startsWith('c-')) {
-    pressTimer = setTimeout(() => {
-      const c = state.settings.customCats.find((x) => x.id === chip.dataset.id);
-      if (c && confirm(`删除自定义分类「${c.name}」？已经记的账不受影响。`)) {
-        c.hidden = true;
-        c.updatedAt = Date.now();
-        state.settings.quickCats = state.settings.quickCats.filter((x) => x !== c.id);
-        state.settings.incomeQuickCats = state.settings.incomeQuickCats.filter((x) => x !== c.id);
-        save();
-        render();
-      }
-    }, 600);
-  }
   // 图表：按下选中柱子，再点同一根取消
   const svg = e.target.closest('svg[data-bars]');
   if (svg) {
@@ -1678,13 +1835,9 @@ document.addEventListener('pointerdown', (e) => {
 });
 ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) =>
   document.addEventListener(t, () => {
-    clearTimeout(pressTimer);
     barDrag = false;
   })
 );
-document.addEventListener('contextmenu', (e) => {
-  if (e.target.closest('.cat-chip')) e.preventDefault();
-});
 document.addEventListener('pointermove', (e) => {
   if (!barDrag) return;
   const svg = document.querySelector('svg[data-bars]');
@@ -1721,6 +1874,7 @@ document.addEventListener('input', (e) => {
     $('#conv').textContent = convText();
   } else if (t.id === 'f-note') {
     d.note = t.value;
+    refreshSugs();
   }
 });
 
@@ -1772,5 +1926,14 @@ if (Capacitor.isNativePlatform()) {
   App.addListener('resume', refreshRecurring);
 }
 
+applyTheme();
 runRecurring();
 render();
+
+// 只在电脑上 npm run dev 预览时：自动合并 shark-import.json（打包时 __DEV__ 是 false，这段会被去掉）
+if (typeof __DEV__ !== 'undefined' && __DEV__) {
+  fetch('/__dev/shark-import.json')
+    .then((r) => (r.ok ? r.text() : null))
+    .then((t) => t && mergeImport(t, true))
+    .catch(() => {});
+}

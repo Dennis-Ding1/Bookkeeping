@@ -11,8 +11,9 @@
   --accent: #2f3447;
   --danger: #e0475a;
   --radius: 18px;
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* 挖孔屏 / 状态栏 / 手势条：取系统给的安全区；App 里另外注入 --safe-area-inset-*，两者取大的 */
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -106,8 +107,8 @@ input { font: inherit; color: inherit; user-select: text; }
 }
 #tabbar:empty { display: none; }
 .big-btn { flex: 1; height: 60px; border-radius: 18px; color: #fff; font-size: 18px; font-weight: 700; letter-spacing: 1px; }
-.big-btn.me { background: var(--me); box-shadow: 0 6px 16px rgba(59, 124, 240, 0.3); }
-.big-btn.ta { background: var(--ta); box-shadow: 0 6px 16px rgba(236, 90, 150, 0.3); }
+.big-btn.me { background: var(--me); box-shadow: 0 6px 16px rgba(var(--me-rgb, 59, 124, 240), 0.3); }
+.big-btn.ta { background: var(--ta); box-shadow: 0 6px 16px rgba(var(--ta-rgb, 236, 90, 150), 0.3); }
 .big-btn:active { transform: scale(0.97); }
 
 /* 按钮 */
@@ -324,8 +325,8 @@ input[type="range"]::-webkit-slider-thumb { width: 26px; height: 26px; }
 .who-dot.shared { background: var(--me-soft); color: var(--me); }
 
 /* 底部按钮：支出常用，按钮大一些 */
-.big-btn.out { flex: 2; background: var(--out); box-shadow: 0 6px 16px rgba(239, 125, 60, 0.3); }
-.big-btn.in { flex: 1; background: var(--in); box-shadow: 0 6px 16px rgba(23, 166, 115, 0.28); }
+.big-btn.out { flex: 2; background: var(--out); box-shadow: 0 6px 16px rgba(var(--out-rgb, 239, 125, 60), 0.3); }
+.big-btn.in { flex: 1; background: var(--in); box-shadow: 0 6px 16px rgba(var(--in-rgb, 23, 166, 115), 0.28); }
 
 /* 弹层 */
 .payer-switch button.on.out { background: var(--out); color: #fff; }
@@ -425,3 +426,33 @@ svg.has-sel .bar-g:not(.sel) { opacity: 0.28; }
 .upd-track { height: 8px; border-radius: 4px; background: var(--bg); overflow: hidden; }
 .upd-track i { display: block; height: 100%; background: var(--in); transition: width 0.2s; }
 .secondary.block { display: block; width: 100%; }
+
+/* ---------- v1.5 ---------- */
+/* 主题色（账本配色） */
+.color-group + .color-group { margin-top: 14px; }
+.color-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.color-name { flex: none; width: 40px; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.color-row .swatches { flex: 1; display: flex; gap: 8px; overflow-x: auto; padding: 4px; margin: -4px; scrollbar-width: none; }
+.color-row .swatches::-webkit-scrollbar { display: none; }
+.swatch { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--c); transition: box-shadow 0.15s, transform 0.15s; }
+.swatch.on { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--c); }
+.swatch:active { transform: scale(0.9); }
+
+/* 自定义分类：× 删除 */
+.cat-chip { display: inline-flex; align-items: center; gap: 2px; }
+.chip-x { margin: -4px -6px -4px 4px; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--sub); font-size: 15px; }
+.chip-x:active { background: var(--line); }
+
+/* 备注：常用 / 联想 */
+.note-sugs { display: flex; gap: 6px; overflow-x: auto; margin: 10px -16px 0; padding: 0 16px; scrollbar-width: none; }
+.note-sugs::-webkit-scrollbar { display: none; }
+.note-sugs:empty { display: none; }
+.note-sugs + .note-input { margin-top: 8px; }
+.sug { flex: none; padding: 6px 12px; border-radius: 99px; background: var(--bg); font-size: 13px; color: var(--text); white-space: nowrap; border: 1.5px solid transparent; }
+.sug.on { border-color: var(--accent); }
+.sug.match { background: var(--card); border-color: var(--line); }
+.sug b { color: var(--accent); }
+.sug:active { transform: scale(0.96); }
+
+/* 按年折线图 */
+.chart .pt { stroke: #fff; stroke-width: 1.5; }

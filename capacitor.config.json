@@ -1,11 +1,12 @@
 {
   "appId": "com.coupleledger.app",
-  "appName": "我们的账本",
+  "appName": "记账",
   "webDir": "www",
   "plugins": {
     "SystemBars": {
       "style": "LIGHT",
-      "initialViewportFitValueHint": "cover"
+      "initialViewportFitValueHint": "cover",
+      "insetsHandling": "css"
     }
   }
 }
