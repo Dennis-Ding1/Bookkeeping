@@ -866,8 +866,8 @@ function renderStats() {
   statData = { vals, counts, keys, b, sum, total, prevTotal, avg, both, totals: vals.map((v) => keys.reduce((a, k) => a + v[k], 0)) };
 
   // 分类排行
-  const catKeys = mine ? (s.kind === 'in' ? ['in'] : ['own', 'shared']) : ['me', 'ta'];
-  const catKeyOf = mine ? (r) => (r.kind === 'in' ? 'in' : r.fromCouple ? 'shared' : 'own') : (r) => r.payer;
+  const catKeys = mine ? [s.kind] : ['me', 'ta'];
+  const catKeyOf = mine ? (r) => r.kind : (r) => r.payer;
   const cats = new Map();
   for (const r of period) {
     const c = cats.get(r.category) || { ...Object.fromEntries(catKeys.map((k) => [k, 0])), n: 0, list: [] };
@@ -1260,6 +1260,7 @@ function renderSheet(animate = false) {
       <div class="sheet-head">
         ${whoSwitch(d)}
         <span class="sheet-title">${sheetTitle(d)}</span>
+        ${!d.isNew && !isRule && d.book === 'mine' && d.kind === 'out' ? '<button class="head-link" data-action="to-couple">同步到双人</button>' : ''}
         <button class="icon-btn" data-action="close" aria-label="关闭">✕</button>
       </div>
       <div class="sheet-body">
@@ -1348,6 +1349,30 @@ function saveDraft() {
   closeSheet();
   render();
   toast(d.isNew ? '记好了' : '已更新');
+}
+
+/** 个人账本的一笔支出同步到双人账本，记为「我付了」。
+ *  个人账本本来就会显示双人账本里我付的（设置里开着时），这时把个人这笔移过去，免得算两次；
+ *  关着时就复制一份过去，个人这笔保留。 */
+function syncToCouple() {
+  const d = ui.draft;
+  const amount = parseAmount(d.amountText);
+  if (!amount) {
+    toast('请输入金额');
+    $('#f-amount')?.focus();
+    return;
+  }
+  const move = state.settings.syncMine;
+  if (!confirm(move ? '把这笔移到双人账本，记为「我付了」？个人账本里仍然会算这笔。' : '复制一份到双人账本，记为「我付了」？')) return;
+  const now = Date.now();
+  const fields = { amount, currency: d.currency, category: d.category, note: (d.note || '').trim(), date: d.date };
+  state.records.push({ id: uid(), ...fields, payer: 'me', createdAt: now, updatedAt: now });
+  const r = state.mine.find((x) => x.id === d.id);
+  if (r) Object.assign(r, move ? { deleted: true } : fields, { updatedAt: now });
+  save();
+  closeSheet();
+  render();
+  toast(move ? '已移到双人账本' : '已同步到双人账本');
 }
 
 function softDelete(list, id) {
@@ -1749,6 +1774,9 @@ document.addEventListener('click', (e) => {
       render();
       toast('已删除');
       break;
+    case 'to-couple':
+      syncToCouple();
+      break;
     case 'delete-rule':
       if (!confirm('停止这项每月固定？已经记上的账不会删除。')) break;
       softDelete(BOOK[d.book].rules(), d.id);
@@ -1983,16 +2011,14 @@ function pushWidget() {
   widgetTimer = setTimeout(() => LedgerWidget.update(widgetData()).catch(() => {}), 300);
 }
 
-/** 从小组件点进来：com.coupleledger.app://open?book=mine 或 ://new?book=couple&who=me */
+/** 从小组件点进来：com.coupleledger.app://open?book=mine 或 ://new?book=couple&who=me
+ *  不用 new URL()：旧版安卓 WebView 解析不出这种自定义链接的 host（new / open） */
 function openFromWidget(url) {
-  let u;
-  try {
-    u = new URL(url);
-  } catch {
-    return;
-  }
-  const book = u.searchParams.get('book');
-  if (u.protocol !== 'com.coupleledger.app:' || !BOOK[book]) return;
+  const m = /^com\.coupleledger\.app:\/\/(\w+)\/?\?(.*)$/.exec(url || '');
+  if (!m) return;
+  const q = new URLSearchParams(m[2]);
+  const book = q.get('book');
+  if (!BOOK[book]) return;
   if (ui.draft || ui.picker) closeSheet();
   ui.page = 'home';
   ui.book = book;
@@ -2002,8 +2028,15 @@ function openFromWidget(url) {
   runRecurring();
   render();
   window.scrollTo(0, 0);
-  const who = u.searchParams.get('who');
-  if (u.hostname === 'new' && ['me', 'ta', 'out', 'in'].includes(who)) openEditor(book, who);
+  const who = q.get('who');
+  if (m[1] === 'new' && ['me', 'ta', 'out', 'in'].includes(who)) {
+    openEditor(book, who);
+    // 和在 App 里点「记账」一样：光标到金额，弹出键盘（不是用户点出来的，键盘要原生帮忙弹）
+    setTimeout(() => {
+      $('#f-amount')?.focus();
+      if (Capacitor.isNativePlatform()) LedgerWidget.showKeyboard().catch(() => {});
+    }, 320);
+  }
 }
 
 /** 取走小组件留下的动作（取一次就清掉，不会重复打开） */

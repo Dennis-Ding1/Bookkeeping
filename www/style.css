@@ -461,3 +461,7 @@ svg.has-sel .bar-g:not(.sel) { opacity: 0.28; }
 .quick-preview span[data-qid] { touch-action: none; border-radius: 12px; cursor: grab; transition: background 0.15s; }
 .quick-preview.sorting span[data-qid]:not(.dragging) { background: var(--bg); }
 .quick-preview span.dragging { position: relative; z-index: 3; pointer-events: none; background: var(--card); box-shadow: 0 6px 18px rgba(20, 30, 60, 0.18); cursor: grabbing; }
+
+/* 个人支出详情：右上角的「同步到双人」 */
+.head-link { flex: none; padding: 5px 10px; border-radius: 99px; background: var(--bg); color: var(--sub); font-size: 12px; white-space: nowrap; }
+.head-link:active { background: var(--line); }

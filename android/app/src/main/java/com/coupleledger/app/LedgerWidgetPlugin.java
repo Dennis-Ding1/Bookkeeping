@@ -1,7 +1,10 @@
 package com.coupleledger.app;
 
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.WebView;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -52,6 +55,20 @@ public class LedgerWidgetPlugin extends Plugin {
         if (pending != null) ret.put("url", pending);
         pending = null;
         call.resolve(ret);
+    }
+
+    /** 金额框已经有光标了，把键盘弹出来（窗口刚回到前台时可能还没拿到焦点，稍后再试一次） */
+    @PluginMethod
+    public void showKeyboard(PluginCall call) {
+        WebView wv = getBridge().getWebView();
+        Runnable show = () -> {
+            wv.requestFocus();
+            InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(wv, InputMethodManager.SHOW_IMPLICIT);
+        };
+        wv.post(show);
+        wv.postDelayed(show, 300);
+        call.resolve();
     }
 
     @PluginMethod
