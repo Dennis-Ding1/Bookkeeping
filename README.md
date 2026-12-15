@@ -17,7 +17,7 @@ A simple Android expense tracker with two books: a **couple book** that shows ho
 - **Month picker**: tap the month at the top to jump to any month of any year; each cell shows how much was spent
 - **Stats by month or year**: daily bars for a month, monthly bars for a year, press and slide on the chart to read each bar, category ranking with drill-down
 - **Backup**: export / import JSON covering both books; imports merge by record instead of overwriting
-- **In-app updates**: checks GitHub Releases, downloads the new APK inside the app and opens the Android installer; records are kept
+- **In-app updates**: tap 检查更新 in Settings to check GitHub Releases; the new APK downloads inside the app and opens the Android installer; records are kept
 
 ## Development
 
@@ -71,7 +71,7 @@ Every update must be signed with the same key, or Android refuses to install it 
 gh release create v1.5.0 android/app/build/outputs/apk/release/app-release.apk#bookkeeping-v1.5.0.apk --title "v1.5.0" --notes "What changed"
 ```
 
-Phones running the app see a red dot on the settings gear, and Settings → 版本更新 downloads and installs it.
+On the phone, Settings → 版本更新 → 检查更新 finds it, then downloads and installs it.
 
 Tech stack: vanilla JavaScript, esbuild, Capacitor.
 

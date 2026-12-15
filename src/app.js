@@ -1267,12 +1267,11 @@ function mergeImport(text) {
  * 应用内更新
  *
  * 新版本发在 GitHub Release 上（tag 形如 v1.5.0，附件里放 .apk）。
- * 打开 App 时（最多每 6 小时一次）和在设置里点「检查更新」时，去问 GitHub 最新版本；
- * 比当前新就在设置的齿轮上亮红点。点「下载并安装」在 App 里下载，下完打开系统安装界面。
+ * 只在设置里点「检查更新」时去问 GitHub 最新版本（不自动检查）；
+ * 比当前新就显示更新说明和「下载并安装」，在 App 里下载，下完打开系统安装界面。
  * ------------------------------------------------------------------ */
 
 const REPO = 'Dennis-Ding1/Bookkeeping';
-const UPDATE_CHECK_KEY = 'couple-ledger-update-check';
 const upd = { status: 'idle', latest: null, done: 0, total: 0, error: '' };
 
 /** 比较版本号 "1.10.0" > "1.9.2" */
@@ -1317,19 +1316,12 @@ async function checkUpdate(manual = false) {
         upd.status = 'latest';
       }
     }
-    localStorage.setItem(UPDATE_CHECK_KEY, String(Date.now()));
   } catch (e) {
     upd.status = 'error';
     upd.error = e?.message || String(e);
   }
   refreshUpdateUi();
   if (manual && upd.status === 'latest') toast('已经是最新版本');
-}
-
-function autoCheckUpdate() {
-  if (!Capacitor.isNativePlatform() || upd.status === 'available') return;
-  const last = Number(localStorage.getItem(UPDATE_CHECK_KEY)) || 0;
-  if (Date.now() - last > 6 * 3600e3) checkUpdate();
 }
 
 async function installUpdate() {
@@ -1777,12 +1769,8 @@ document.addEventListener('visibilitychange', () => {
 
 if (Capacitor.isNativePlatform()) {
   App.addListener('backButton', back);
-  App.addListener('resume', () => {
-    refreshRecurring();
-    autoCheckUpdate();
-  });
+  App.addListener('resume', refreshRecurring);
 }
 
 runRecurring();
 render();
-autoCheckUpdate();
