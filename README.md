@@ -8,14 +8,15 @@ A simple Android expense tracker with two books: a **couple book** that shows ho
 - **Personal book**: record expenses and income, see the monthly balance, filter by expense / income
 - **Couple expenses flow into the personal book**: anything recorded as "I paid" in the couple book also shows up as a personal expense (can be turned off in settings). It is a live view, not a copy, so edits and deletions stay in sync and nothing is counted twice
 - **Two big buttons**: tap "I paid" or "They paid" and the expense is recorded under that person
+- **Who paid more, and the running balance**: the couple summary shows the gap for this month, for last month plus this month (上月累计), and for all months so far (全部累计); the color tells who paid more
 - **CAD first, RMB supported**: RMB expenses are converted to CAD for totals (default rate 1 : 4.8, adjustable)
 - **Cash withdrawals count as spending**: record a withdrawal under whoever took the cash out; later cash purchases don't need to be logged
-- **Date picker**: a swipeable day strip that keeps loading earlier days, plus a calendar for any date
+- **Date picker**: a swipeable day strip that keeps loading earlier days, plus a calendar for any date; the calendar keeps a fixed height so the arrows stay put, and tapping its title jumps straight to any year and month
 - **Category library**: 50 built-in expense categories (shared by both books) and 9 income categories; pick your favorites for the quick bar, or add custom ones with your own emoji
 - **Charts**: monthly trend, cumulative spending for the month, and category breakdown, split by person (couple) or by expense / income (personal)
 - **Recurring entries**: monthly bills like internet or rent, or a monthly salary, are recorded automatically on their due day, in either book
 - **Note memory**: each category offers its most-used notes as one-tap chips, and typing suggests matching notes you've written before
-- **Home screen widgets**: 个人账本 and 双人账本 widgets (4×2 and 4×1) show this month's totals, with buttons that open the editor directly
+- **Home screen widgets**: 个人账本 and 双人账本 widgets (4×2 and 4×1) show this month's totals, with buttons that open the editor directly; the couple 4×2 widget also shows this month's gap and the 上月累计 / 全部累计 balances
 - **Quick bar order**: drag categories in Settings to reorder them
 - **Encrypted cloud backup**: backs up silently to your own private GitHub repo (AES-GCM, key derived from a backup password; token and key kept in Android Keystore-backed storage)
 - **Colors**: pick the colors for 我 / TA and 支出 / 收入 in Settings

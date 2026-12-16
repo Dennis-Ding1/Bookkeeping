@@ -216,8 +216,19 @@ input[type="range"]::-webkit-slider-thumb { width: 26px; height: 26px; }
 /* 日历 */
 .cal { padding: 0 8px; }
 .cal-head { display: flex; align-items: center; justify-content: space-between; }
+.cal-title { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; padding: 6px 12px; border-radius: 10px; font-variant-numeric: tabular-nums; }
+.cal-title:active { background: var(--card); }
+.cal-title i { width: 6px; height: 6px; margin-top: -4px; border: solid var(--sub); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.cal-title i.up { margin-top: 3px; transform: rotate(-135deg); }
+/* 年 / 月格子：和日历（星期一行 + 6 行日期）一样高 */
+.pick-grid { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 1fr; gap: 8px; height: 246px; padding: 4px 0 2px; box-sizing: border-box; }
+.pick-grid button { border-radius: 12px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.pick-grid button.today { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.pick-grid button.on { background: var(--accent); color: #fff; }
+.pick-grid button:disabled { color: #c9ccd6; }
 .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
 .cal-grid.wk span { font-size: 11px; color: var(--sub); padding: 2px 0; }
+.cal-grid:not(.wk) { grid-auto-rows: 36px; }
 .cal-grid button { height: 36px; border-radius: 10px; font-size: 14px; font-variant-numeric: tabular-nums; }
 .cal-grid button.today { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .cal-grid button.on { background: var(--accent); color: #fff; }
@@ -470,3 +481,16 @@ svg.has-sel .bar-g:not(.sel) { opacity: 0.28; }
 .cl-err { color: var(--danger); font-size: 13px; margin: 4px 0 6px; }
 .text-link { display: block; margin: 12px auto 0; color: var(--sub); font-size: 13px; padding: 4px 12px; }
 #cloud-card .field-row span { width: 52px; }
+
+/* 双人：差额（本月 / 上月+本月 / 累计） */
+.gaps { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.gap-row { display: grid; grid-template-columns: 58px 1fr auto; align-items: center; gap: 10px; font-size: 13px; }
+.gap-label { color: var(--sub); white-space: nowrap; }
+.gap-track { position: relative; height: 6px; border-radius: 3px; background: var(--bg); }
+.gap-track::after { content: ''; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: #d5d8e1; }
+.gap-track i { position: absolute; top: 0; bottom: 0; border-radius: 3px; transition: width 0.3s; }
+.gap-track i.me { background: var(--me); }
+.gap-track i.ta { background: var(--ta); }
+.gap-amt { min-width: 76px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--sub); }
+.gap-amt.me { color: var(--me); }
+.gap-amt.ta { color: var(--ta); }

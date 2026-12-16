@@ -372,8 +372,8 @@ function render() {
       ui.book === 'mine'
         ? `<button class="big-btn out" data-action="new" data-book="mine" data-who="out">记支出</button>
            <button class="big-btn in" data-action="new" data-book="mine" data-who="in">记收入</button>`
-        : `<button class="big-btn me" data-action="new" data-book="couple" data-who="me">${nm('me')}付了</button>
-           <button class="big-btn ta" data-action="new" data-book="couple" data-who="ta">${nm('ta')}付了</button>`;
+        : `<button class="big-btn me" data-action="new" data-book="couple" data-who="me">${nm('me')}付</button>
+           <button class="big-btn ta" data-action="new" data-book="couple" data-who="ta">${nm('ta')}付</button>`;
   }
   $('#tabbar').innerHTML = bar;
   centerStrip('period-strip');
@@ -478,6 +478,48 @@ function renderHome() {
   return bookSwitch() + (ui.book === 'mine' ? renderMineHome() : renderCoupleHome());
 }
 
+/**
+ * 差额（谁多付了多少），三行：本月、上月累计（上月 + 本月）、全部累计（到本月为止）。
+ * 每行一条从中间往外长的条：我多付往左（我的颜色），TA 多付往右，长度按三行里最大的那个比。
+ */
+/** 这几个月里我比 TA 多付了多少（负数是 TA 多付）；from 为空就从头算 */
+function gapOf(from, to) {
+  let g = 0;
+  for (const r of state.records) {
+    if (r.deleted) continue;
+    const m = r.date.slice(0, 7);
+    if ((!from || m >= from) && m <= to) g += r.payer === 'me' ? cad(r) : -cad(r);
+  }
+  return g;
+}
+
+function gapHtml() {
+  const recs = live();
+  const end = ui.month === 'all' ? '9999-12' : ui.month;
+  const prev = monthShift(end, -1);
+  const rows =
+    ui.month === 'all'
+      ? [['全部累计', gapOf(null, end)]]
+      : [
+          ['本月', gapOf(end, end)],
+          ['上月累计', gapOf(prev, end)],
+          ['全部累计', gapOf(null, end)],
+        ];
+  if (rows.every(([, g]) => !g) && !recs.length) return '';
+  const max = Math.max(1, ...rows.map(([, g]) => Math.abs(g)));
+  return `<div class="gaps">${rows
+    .map(([label, g]) => {
+      const who = g > 0 ? 'me' : 'ta';
+      const w = (Math.abs(g) / max) * 50;
+      return `<div class="gap-row">
+        <span class="gap-label">${label}</span>
+        <span class="gap-track"><i class="${who}" style="${g > 0 ? 'right' : 'left'}:50%;width:${g ? Math.max(1.5, w) : 0}%"></i></span>
+        <span class="gap-amt ${g ? who : ''}">${money(Math.abs(g))}</span>
+      </div>`;
+    })
+    .join('')}</div>`;
+}
+
 function renderCoupleHome() {
   const recs = live().filter(inMonth);
   const paid = { me: 0, ta: 0 };
@@ -497,6 +539,7 @@ function renderCoupleHome() {
       <div class="total"><span>${ui.month === 'all' ? '一共' : '这个月一共'}</span><b>${money(total)}</b></div>
       <div class="sides">${side('me', pm)}${side('ta', 100 - pm)}</div>
       <div class="bar"><i class="me" style="width:${total ? pm : 50}%"></i><i class="ta" style="width:${total ? 100 - pm : 50}%"></i></div>
+      ${gapHtml()}
     </section>`;
 
   const rows = recs.filter((r) => !ui.filter || r.payer === ui.filter);
@@ -933,7 +976,7 @@ function renderSettings() {
     </section>
     <section class="card">
       <label class="switch-row">
-        <span>双人账本里「${nm('me')}付了」的，自动算进个人账本</span>
+        <span>双人账本里「${nm('me')}付」的，自动算进个人账本</span>
         <input type="checkbox" data-setting="sync-mine" ${state.settings.syncMine ? 'checked' : ''} /><i></i>
       </label>
     </section>
@@ -1193,14 +1236,54 @@ function calendarHtml(d) {
     const ds = `${m}-${pad(i)}`;
     cells += `<button class="${ds === d.date ? 'on' : ''} ${ds === t ? 'today' : ''}" data-action="pick-date" data-date="${ds}" ${ds > t ? 'disabled' : ''}>${i}</button>`;
   }
+  // 每个月都画满 6 行，日历高度不变，左右箭头一直在同一个位置
+  cells += '<span></span>'.repeat(42 - offset - dim);
+  // 点标题：日历原地换成年份格子 → 月份格子，快速跳到很久以前
+  if (d.calPick) return calPickHtml(d, y, mo);
   return `<div class="cal">
     <div class="cal-head">
       <button class="icon-btn" data-action="cal-month" data-delta="-1">‹</button>
-      <b>${y}年${mo}月</b>
+      <button class="cal-title" data-action="cal-pick" data-v="year">${y}年${mo}月<i></i></button>
       <button class="icon-btn" data-action="cal-month" data-delta="1" ${m >= thisMonth() ? 'disabled' : ''}>›</button>
     </div>
     <div class="cal-grid wk">${['一', '二', '三', '四', '五', '六', '日'].map((w) => `<span>${w}</span>`).join('')}</div>
     <div class="cal-grid">${cells}</div>
+  </div>`;
+}
+
+/** 年份 / 月份格子，和日历一样高 */
+function calPickHtml(d, y, mo) {
+  const [ty, tm] = thisMonth().split('-').map(Number);
+  const sel = d.date.slice(0, 7);
+  let cells = '';
+  let title;
+  if (d.calPick === 'year') {
+    // 一页 12 年，最后一格是今年所在那页的末尾；‹ › 翻页
+    const end = d.calYearEnd ?? ty;
+    title = `${end - 11} – ${end}`;
+    for (let i = end - 11; i <= end; i++) {
+      cells += `<button class="${i === y ? 'on' : ''} ${i === ty ? 'today' : ''}" data-action="cal-year" data-v="${i}" ${i > ty ? 'disabled' : ''}>${i}</button>`;
+    }
+    return `<div class="cal pick">
+      <div class="cal-head">
+        <button class="icon-btn" data-action="cal-years" data-delta="-12">‹</button>
+        <button class="cal-title" data-action="cal-pick" data-v="">${title}<i class="up"></i></button>
+        <button class="icon-btn" data-action="cal-years" data-delta="12" ${end >= ty ? 'disabled' : ''}>›</button>
+      </div>
+      <div class="pick-grid">${cells}</div>
+    </div>`;
+  }
+  for (let i = 1; i <= 12; i++) {
+    const m = `${y}-${pad(i)}`;
+    cells += `<button class="${m === sel ? 'on' : ''} ${m === thisMonth() ? 'today' : ''}" data-action="cal-mon" data-v="${i}" ${y === ty && i > tm ? 'disabled' : ''}>${i}月</button>`;
+  }
+  return `<div class="cal pick">
+    <div class="cal-head">
+      <span class="icon-btn"></span>
+      <button class="cal-title" data-action="cal-pick" data-v="year">${y}年<i class="up"></i></button>
+      <span class="icon-btn"></span>
+    </div>
+    <div class="pick-grid">${cells}</div>
   </div>`;
 }
 
@@ -1239,7 +1322,7 @@ function whoSwitch(d) {
 
 function sheetTitle(d) {
   if (d.book === 'mine') return d.mode === 'rule' ? '每月固定' : d.isNew ? '记一笔' : '修改';
-  return d.mode === 'rule' ? '每月固定付' : '付了';
+  return d.mode === 'rule' ? '每月固定付' : '付';
 }
 
 function renderSheet(animate = false) {
@@ -1355,7 +1438,7 @@ function saveDraft() {
   toast(d.isNew ? '记好了' : '已更新');
 }
 
-/** 个人账本的一笔支出同步到双人账本，记为「我付了」。
+/** 个人账本的一笔支出同步到双人账本，记为「我付」。
  *  个人账本本来就会显示双人账本里我付的（设置里开着时），这时把个人这笔移过去，免得算两次；
  *  关着时就复制一份过去，个人这笔保留。 */
 function syncToCouple() {
@@ -1367,7 +1450,7 @@ function syncToCouple() {
     return;
   }
   const move = state.settings.syncMine;
-  if (!confirm(move ? '把这笔移到双人账本，记为「我付了」？个人账本里仍然会算这笔。' : '复制一份到双人账本，记为「我付了」？')) return;
+  if (!confirm(move ? '把这笔移到双人账本，记为「我付」？个人账本里仍然会算这笔。' : '复制一份到双人账本，记为「我付」？')) return;
   const now = Date.now();
   const fields = { amount, currency: d.currency, category: d.category, note: (d.note || '').trim(), date: d.date };
   state.records.push({ id: uid(), ...fields, payer: 'me', createdAt: now, updatedAt: now });
@@ -1981,11 +2064,34 @@ document.addEventListener('click', (e) => {
       break;
     case 'cal-toggle':
       d.calOpen = !d.calOpen;
+      d.calPick = null;
       d.calMonth = d.date.slice(0, 7);
       rerenderDate();
       break;
     case 'cal-month':
       d.calMonth = monthShift(d.calMonth, Number(el.dataset.delta));
+      rerenderDate();
+      break;
+    case 'cal-pick': // 标题：日历 → 年份；年份页再点标题回到日历
+      d.calPick = el.dataset.v || null;
+      d.calYearEnd = null;
+      rerenderDate();
+      break;
+    case 'cal-years':
+      d.calYearEnd = (d.calYearEnd ?? Number(thisMonth().slice(0, 4))) + Number(el.dataset.delta);
+      rerenderDate();
+      break;
+    case 'cal-year': {
+      const y = el.dataset.v;
+      d.calMonth = `${y}-${d.calMonth.slice(5)}`;
+      if (d.calMonth > thisMonth()) d.calMonth = thisMonth();
+      d.calPick = 'month';
+      rerenderDate();
+      break;
+    }
+    case 'cal-mon':
+      d.calMonth = `${d.calMonth.slice(0, 4)}-${pad(Number(el.dataset.v))}`;
+      d.calPick = null;
       rerenderDate();
       break;
     case 'pick-day':
@@ -2249,7 +2355,7 @@ function widgetData() {
   const inMonth = (r) => !r.deleted && r.date.startsWith(m);
   const mine = { out: 0, in: 0 };
   for (const r of mineView()) if (inMonth(r)) mine[r.kind === 'in' ? 'in' : 'out'] += cad(r);
-  const couple = { me: 0, ta: 0 };
+  const couple = { me: 0, ta: 0, prevGap: gapOf(monthShift(m, -1), m), allGap: gapOf(null, m) };
   for (const r of state.records) if (inMonth(r)) couple[r.payer === 'ta' ? 'ta' : 'me'] += cad(r);
   return { month: m, mine, couple, names: { me: state.settings.names.me || '我', ta: state.settings.names.ta || 'TA' }, colors: { ...state.settings.colors } };
 }

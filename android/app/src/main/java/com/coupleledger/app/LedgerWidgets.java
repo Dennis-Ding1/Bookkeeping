@@ -5,11 +5,7 @@ import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.RectF;
 import android.net.Uri;
 import android.widget.RemoteViews;
 import java.util.Calendar;
@@ -18,7 +14,7 @@ import org.json.JSONObject;
 
 /**
  * 桌面小组件的公共部分：数据由 App 算好后通过 LedgerWidgetPlugin 存进来，这里只负责画。
- * 存的数据：{ month: "2026-12", mine: {out, in}, couple: {me, ta}, names: {me, ta}, colors: {me, ta, out, in} }，金额是分。
+ * 存的数据：{ month: "2026-12", mine: {out, in}, couple: {me, ta, prevGap, allGap}, names: {me, ta}, colors: {me, ta, out, in} }，金额是分。
  * 到了新的月份而 App 还没打开过，就显示新月份、金额从 0 开始。
  */
 final class LedgerWidgets {
@@ -144,9 +140,17 @@ final class LedgerWidgets {
 
         RemoteViews v = new RemoteViews(ctx.getPackageName(), small ? R.layout.widget_couple_small : R.layout.widget_couple);
         if (!small) {
-            v.setTextViewText(R.id.w_title, monthLabel() + " 一共");
+            v.setTextViewText(R.id.w_title, monthLabel());
             v.setTextViewText(R.id.w_total, money(me + ta));
-            v.setImageViewBitmap(R.id.w_bar, splitBar(ctx, me, ta, cMe, cTa));
+            // 本月谁多付：写在多付那一方的金额下面
+            long gap = me - ta;
+            v.setTextViewText(R.id.w_left_gap, gap > 0 ? "+" + money(gap) : "");
+            v.setTextViewText(R.id.w_right_gap, gap < 0 ? "+" + money(-gap) : "");
+            v.setTextColor(R.id.w_left_gap, cMe);
+            v.setTextColor(R.id.w_right_gap, cTa);
+            long[] cum = cumulativeGaps(d);
+            setGap(v, R.id.w_cum1, cum[0], cMe, cTa);
+            setGap(v, R.id.w_cum2, cum[1], cMe, cTa);
         }
         v.setTextViewText(R.id.w_left_label, nMe);
         v.setTextViewText(R.id.w_right_label, nTa);
@@ -154,8 +158,8 @@ final class LedgerWidgets {
         v.setTextColor(R.id.w_right_label, cTa);
         v.setTextViewText(R.id.w_left, money(me));
         v.setTextViewText(R.id.w_right, money(ta));
-        v.setTextViewText(R.id.w_btn_left_text, nMe + "付了");
-        v.setTextViewText(R.id.w_btn_right_text, nTa + "付了");
+        v.setTextViewText(R.id.w_btn_left_text, nMe + "付");
+        v.setTextViewText(R.id.w_btn_right_text, nTa + "付");
         v.setInt(R.id.w_btn_left_bg, "setColorFilter", cMe);
         v.setInt(R.id.w_btn_right_bg, "setColorFilter", cTa);
         v.setOnClickPendingIntent(R.id.w_root, open(ctx, 20, "open?book=couple"));
@@ -164,28 +168,27 @@ final class LedgerWidgets {
         return v;
     }
 
-    /** 我 / TA 比例条：圆角，两段中间留一点空 */
-    private static Bitmap splitBar(Context ctx, long a, long b, int ca, int cb) {
-        float dp = ctx.getResources().getDisplayMetrics().density;
-        int w = Math.round(320 * dp), h = Math.round(6 * dp);
-        float r = h / 2f, gap = 2 * dp;
-        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas cv = new Canvas(bmp);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        if (a + b <= 0) {
-            p.setColor(Color.parseColor("#eceef4"));
-            cv.drawRoundRect(new RectF(0, 0, w, h), r, r, p);
-            return bmp;
-        }
-        float split = w * (a / (float) (a + b));
-        if (a > 0) {
-            p.setColor(ca);
-            cv.drawRoundRect(new RectF(0, 0, b > 0 ? split - gap / 2 : w, h), r, r, p);
-        }
-        if (b > 0) {
-            p.setColor(cb);
-            cv.drawRoundRect(new RectF(a > 0 ? split + gap / 2 : 0, 0, w, h), r, r, p);
-        }
-        return bmp;
+    /** 只写金额，颜色表示谁多付；持平是灰色 $0.00 */
+    private static void setGap(RemoteViews v, int id, long gap, int cMe, int cTa) {
+        v.setTextViewText(id, money(Math.abs(gap)));
+        v.setTextColor(id, gap > 0 ? cMe : gap < 0 ? cTa : Color.parseColor("#7a8095"));
+    }
+
+    /**
+     * { 上月累计, 全部累计 }（我比 TA 多付多少，负数是 TA 多付）。
+     * 跨月了而 App 还没打开：没有新记录，全部累计不变；
+     * 存的那个月正好是上个月，它的差额就成了新的「上月累计」，否则是 0。
+     */
+    private static long[] cumulativeGaps(JSONObject d) {
+        JSONObject c = d.optJSONObject("couple");
+        if (c == null) return new long[] { 0, 0 };
+        long all = c.optLong("allGap", 0);
+        String stored = d.optString("month");
+        if (currentMonth().equals(stored)) return new long[] { c.optLong("prevGap", 0), all };
+        Calendar prev = Calendar.getInstance();
+        prev.add(Calendar.MONTH, -1);
+        String prevMonth = String.format(Locale.US, "%04d-%02d", prev.get(Calendar.YEAR), prev.get(Calendar.MONTH) + 1);
+        long last = prevMonth.equals(stored) ? c.optLong("me", 0) - c.optLong("ta", 0) : 0;
+        return new long[] { last, all };
     }
 }

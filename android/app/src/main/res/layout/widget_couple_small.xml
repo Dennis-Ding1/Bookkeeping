@@ -92,7 +92,7 @@
             android:maxLines="1"
             android:paddingLeft="4dp"
             android:paddingRight="4dp"
-            android:text="我付了"
+            android:text="我付"
             android:textColor="#ffffff"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -119,7 +119,7 @@
             android:maxLines="1"
             android:paddingLeft="4dp"
             android:paddingRight="4dp"
-            android:text="TA付了"
+            android:text="TA付"
             android:textColor="#ffffff"
             android:textSize="14sp"
             android:textStyle="bold" />
