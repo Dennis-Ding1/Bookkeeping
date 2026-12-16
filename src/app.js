@@ -480,17 +480,27 @@ function renderHome() {
 
 /**
  * 差额（谁多付了多少），三行：本月、上月累计（上月 + 本月）、全部累计（到本月为止）。
- * 每行一条从中间往外长的条：我多付往左（我的颜色），TA 多付往右，长度按三行里最大的那个比。
+ * 每行一条从中线往外长的条：我多付往左（我的颜色），TA 多付往右。
+ * 长度 = 差额 ÷ 这段时间两人一共花的：两人付得一样长度是 0，全是一个人付的才顶到头。
  */
 /** 这几个月里我比 TA 多付了多少（负数是 TA 多付）；from 为空就从头算 */
 function gapOf(from, to) {
+  return spanOf(from, to)[0];
+}
+
+/** [差额, 两人一共付了多少] */
+function spanOf(from, to) {
   let g = 0;
+  let t = 0;
   for (const r of state.records) {
     if (r.deleted) continue;
     const m = r.date.slice(0, 7);
-    if ((!from || m >= from) && m <= to) g += r.payer === 'me' ? cad(r) : -cad(r);
+    if ((!from || m >= from) && m <= to) {
+      g += r.payer === 'me' ? cad(r) : -cad(r);
+      t += cad(r);
+    }
   }
-  return g;
+  return [g, t];
 }
 
 function gapHtml() {
@@ -499,18 +509,17 @@ function gapHtml() {
   const prev = monthShift(end, -1);
   const rows =
     ui.month === 'all'
-      ? [['全部累计', gapOf(null, end)]]
+      ? [['全部累计', ...spanOf(null, end)]]
       : [
-          ['本月', gapOf(end, end)],
-          ['上月累计', gapOf(prev, end)],
-          ['全部累计', gapOf(null, end)],
+          ['本月', ...spanOf(end, end)],
+          ['上月累计', ...spanOf(prev, end)],
+          ['全部累计', ...spanOf(null, end)],
         ];
   if (rows.every(([, g]) => !g) && !recs.length) return '';
-  const max = Math.max(1, ...rows.map(([, g]) => Math.abs(g)));
   return `<div class="gaps">${rows
-    .map(([label, g]) => {
+    .map(([label, g, total]) => {
       const who = g > 0 ? 'me' : 'ta';
-      const w = (Math.abs(g) / max) * 50;
+      const w = total ? (Math.abs(g) / total) * 50 : 0;
       return `<div class="gap-row">
         <span class="gap-label">${label}</span>
         <span class="gap-track"><i class="${who}" style="${g > 0 ? 'right' : 'left'}:50%;width:${g ? Math.max(1.5, w) : 0}%"></i></span>
