@@ -159,6 +159,16 @@ input { font: inherit; color: inherit; user-select: text; }
 .amount input { flex: 1; min-width: 0; border: 0; outline: 0; font-size: 36px; font-weight: 700; background: none; font-variant-numeric: tabular-nums; }
 .conv { min-height: 18px; font-size: 12px; color: var(--sub); padding: 4px 2px 0; }
 
+/* 现金：勾选「现金」+ 最近取现；取现在列表里灰着显示 */
+.cash-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 0; }
+.cash-chip { flex: none; padding: 6px 12px; border-radius: 99px; background: var(--bg); color: var(--sub); font-size: 13px; border: 1.5px solid transparent; }
+.cash-chip.on { border-color: var(--accent); color: var(--text); font-weight: 600; }
+.cash-chip:active { transform: scale(0.96); }
+.cash-hint { font-size: 12px; color: var(--sub); margin: 0 2px 0 4px; }
+.cash-row .sug { padding: 5px 10px; font-size: 12px; }
+.row.withdraw .row-icon { opacity: 0.55; }
+.row.withdraw .row-title, .row.withdraw .row-amt { color: var(--sub); font-weight: 400; }
+
 .cats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin: 8px 0 10px; }
 .cats button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 0; border-radius: 12px; font-size: 11px; color: var(--sub); border: 1.5px solid transparent; }
 .cats button span { font-size: 22px; }

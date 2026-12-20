@@ -10,7 +10,7 @@ A simple Android expense tracker with two books: a **couple book** that shows ho
 - **Two big buttons**: tap "I paid" or "They paid" and the expense is recorded under that person
 - **Who paid more, and the running balance**: the couple summary shows the gap for this month, for last month plus this month (上月累计), and for all months so far (全部累计); the color tells who paid more
 - **CAD first, RMB supported**: RMB expenses are converted to CAD for totals (default rate 1 : 4.8, adjustable)
-- **Cash withdrawals count as spending**: record a withdrawal under whoever took the cash out; later cash purchases don't need to be logged
+- **Cash**: a withdrawal (取现) is only a note of who took cash out and is left out of every total, gap, chart and widget; record cash purchases as normal expenses and tick 现金. In the couple book, ticking 现金 shows who withdrew cash recently and switches the payer to them. Withdrawals recorded before v1.9.0 still count as spending, so past months don't change. Works the same in both books
 - **Date picker**: a swipeable day strip that keeps loading earlier days, plus a calendar for any date; the calendar keeps a fixed height so the arrows stay put, and tapping its title jumps straight to any year and month
 - **Category library**: 50 built-in expense categories (shared by both books) and 9 income categories; pick your favorites for the quick bar, or add custom ones with your own emoji
 - **Charts**: monthly trend, cumulative spending for the month, and category breakdown, split by person (couple) or by expense / income (personal)

@@ -16,9 +16,14 @@ const SecureStore = registerPlugin('SecureStore');
  * 两个账本：
  *   双人账本 couple   records / recurring
  *       每条是一笔支出：谁付的（payer）、金额、币种、分类、日期。
- *       取现也是一笔支出（分类 cash），之后用钱包现金买东西不用再记。
  *   个人账本 mine     mine / mineRecurring
  *       每条是一笔支出或收入（kind: out / in），没有 payer。
+ *
+ * 现金（两个账本一样）：
+ *   取现（分类 cash，withdraw: true）只记下谁取了现金，不算支出：
+ *   总额、差额、统计、小组件都不算它，列表里灰着显示。
+ *   用现金买东西照常记一笔支出，勾上「现金」（cash: true），双人账本会提示最近谁取过现金。
+ *   旧版本记的取现没有 withdraw 标记，当时就算作支出，现在仍然算，免得以前的月份变少。
  *
  * 双人账本里「我」付的支出，会自动出现在个人账本里（settings.syncMine）。
  * 这是视图，不是复制：双人账本里改了、删了，个人账本跟着变，不会重复。
@@ -221,6 +226,31 @@ function moneyShort(cents) {
 /** 记录换算成加币（分） */
 const cad = (r) => (r.currency === 'CNY' ? Math.round(r.amount / state.settings.rate) : r.amount);
 
+/** 取现只是记一下，不算钱；所有求和都跳过它 */
+const isWithdraw = (r) => r.withdraw === true;
+const counted = (r) => !r.deleted && !isWithdraw(r);
+
+/**
+ * 保存时的现金标记。分类是取现 → 记为取现（不算钱）；
+ * 只有一种例外：本来就是旧版本记的取现（当时算了支出），改金额日期也保持原样。
+ * 现金付只对支出有意义，取现本身不用勾。
+ */
+function cashFlags(d, orig) {
+  const legacy = orig && orig.category === 'cash' && !isWithdraw(orig);
+  const withdraw = d.category === 'cash' && draftKind(d) === 'out' && !legacy;
+  const cash = !!d.cash && d.category !== 'cash' && draftKind(d) === 'out';
+  return { withdraw, cash };
+}
+
+/** 去掉值为 false 的标记，记录里只留 withdraw: true / cash: true */
+function withFlags(rec, flags) {
+  for (const [k, v] of Object.entries(flags)) {
+    if (v) rec[k] = true;
+    else delete rec[k];
+  }
+  return rec;
+}
+
 /** 解析金额输入，支持「12.5+8」这样的加法。返回分，无效返回 null */
 function parseAmount(text) {
   const t = String(text || '')
@@ -318,6 +348,7 @@ function fillRules(book) {
         ...(book === 'mine' ? { kind: rule.kind } : { payer: rule.payer }),
         category: rule.category,
         note: rule.note || '',
+        ...(isWithdraw(rule) ? { withdraw: true } : {}),
         createdAt: now,
         updatedAt: now,
       });
@@ -354,11 +385,11 @@ const ui = {
 const live = () => state.records.filter((r) => !r.deleted);
 const inMonth = (r) => ui.month === 'all' || r.date.slice(0, 7) === ui.month;
 
-/** 个人账本看到的全部记录：自己记的 + 双人账本里我付的 */
+/** 个人账本看到的全部记录：自己记的 + 双人账本里我付的（双人账本的取现不带过来） */
 function mineView() {
   const own = state.mine.filter((r) => !r.deleted);
   if (!state.settings.syncMine) return own;
-  const shared = state.records.filter((r) => !r.deleted && r.payer === 'me').map((r) => ({ ...r, kind: 'out', fromCouple: true }));
+  const shared = state.records.filter((r) => counted(r) && r.payer === 'me').map((r) => ({ ...r, kind: 'out', fromCouple: true }));
   return own.concat(shared);
 }
 
@@ -396,7 +427,7 @@ function monthTitle() {
 
 /* 选月份弹层：上面一排年份，下面 12 个月，每格写着那个月花了多少，颜色越深花得越多 */
 function pickerHtml() {
-  const recs = ui.book === 'mine' ? mineView().filter((r) => r.kind === 'out') : live();
+  const recs = (ui.book === 'mine' ? mineView().filter((r) => r.kind === 'out') : live()).filter(counted);
   const first = firstMonthOf(bookRecs()).slice(0, 4);
   const y = ui.picker.year;
   const sums = Array(12).fill(0);
@@ -493,7 +524,7 @@ function spanOf(from, to) {
   let g = 0;
   let t = 0;
   for (const r of state.records) {
-    if (r.deleted) continue;
+    if (!counted(r)) continue;
     const m = r.date.slice(0, 7);
     if ((!from || m >= from) && m <= to) {
       g += r.payer === 'me' ? cad(r) : -cad(r);
@@ -532,7 +563,7 @@ function gapHtml() {
 function renderCoupleHome() {
   const recs = live().filter(inMonth);
   const paid = { me: 0, ta: 0 };
-  for (const r of recs) paid[r.payer] += cad(r);
+  for (const r of recs) if (counted(r)) paid[r.payer] += cad(r);
   const total = paid.me + paid.ta;
   const pm = total ? (paid.me / total) * 100 : 50;
 
@@ -564,7 +595,7 @@ function renderCoupleHome() {
     dayGroups(rows)
       .map(
         (g) => `<div class="day">
-        <div class="day-head"><span>${dayLabel(g.date)}</span><span>${money(g.items.reduce((a, r) => a + cad(r), 0))}</span></div>
+        <div class="day-head"><span>${dayLabel(g.date)}</span><span>${money(g.items.reduce((a, r) => a + (counted(r) ? cad(r) : 0), 0))}</span></div>
         <div class="card list-card">${g.items.map(renderRow).join('')}</div>
       </div>`
       )
@@ -580,6 +611,7 @@ function renderMineHome() {
   const cnt = { out: 0, in: 0 };
   let shared = 0;
   for (const r of recs) {
+    if (!counted(r)) continue;
     sum[r.kind] += cad(r);
     cnt[r.kind]++;
     if (r.fromCouple) shared += cad(r);
@@ -612,7 +644,7 @@ function renderMineHome() {
   const dayTotal = (items) => {
     let o = 0;
     let i = 0;
-    for (const r of items) r.kind === 'in' ? (i += cad(r)) : (o += cad(r));
+    for (const r of items) if (counted(r)) r.kind === 'in' ? (i += cad(r)) : (o += cad(r));
     return [i ? `<em class="in">+${money(i)}</em>` : '', o || !i ? money(o) : ''].filter(Boolean).join(' · ');
   };
 
@@ -646,9 +678,10 @@ function renderRow(r) {
   const inMine = ui.book === 'mine';
   const book = inMine && !r.fromCouple ? 'mine' : 'couple';
   const tag = inMine ? (r.fromCouple ? '<span class="who-dot shared">双人</span>' : '') : `<span class="who-dot ${r.payer}">${nm(r.payer)}</span>`;
-  return `<button class="row" data-action="edit" data-book="${book}" data-id="${esc(r.id)}">
+  const subs = [r.recurringId && '每月固定', r.cash && '💵 现金'].filter(Boolean);
+  return `<button class="row ${isWithdraw(r) ? 'withdraw' : ''}" data-action="edit" data-book="${book}" data-id="${esc(r.id)}">
     <span class="row-icon">${c.icon}</span>
-    <span class="row-main"><span class="row-title">${esc(c.name)}${note}</span>${r.recurringId ? '<span class="row-sub">每月固定</span>' : ''}</span>
+    <span class="row-main"><span class="row-title">${esc(c.name)}${note}</span>${subs.length ? `<span class="row-sub">${subs.join(' · ')}</span>` : ''}</span>
     ${tag}
     ${amtHtml(r)}
   </button>`;
@@ -892,7 +925,7 @@ function renderStats() {
   if (s.month < first) s.month = first;
   if (s.year < first.slice(0, 4)) s.year = first.slice(0, 4);
 
-  const all = bookRecs();
+  const all = bookRecs().filter(counted);
   const recs = mine ? all.filter((r) => r.kind === s.kind) : all;
   const keys = mine ? [s.kind] : ['me', 'ta'];
   const keyOf = mine ? (r) => r.kind : (r) => r.payer;
@@ -1176,7 +1209,7 @@ function openEditor(book, who, rec) {
   } else {
     const kind = book === 'mine' ? who : 'out';
     const owner = book === 'mine' ? { kind: who } : { payer: who };
-    ui.draft = { ...base, isNew: true, ...owner, currency: 'CAD', amountText: '', date: today(), note: '', category: defaultCat(kind) };
+    ui.draft = { ...base, isNew: true, ...owner, currency: 'CAD', amountText: '', date: today(), note: '', category: defaultCat(kind), cash: false };
   }
   ui.draft.stripDays = Math.max(60, daysAgo(ui.draft.date) + 14);
   ui.draft.calMonth = ui.draft.date.slice(0, 7);
@@ -1323,6 +1356,46 @@ function centerStrip(id = 'strip') {
   s.scrollLeft = on ? on.offsetLeft - s.clientWidth / 2 + on.offsetWidth / 2 : s.scrollWidth;
 }
 
+/* 现金：支出可以勾「现金」，双人账本顺便列出最近谁取过现金，免得忘了钱是谁的 */
+
+const CASH_LOOKBACK = 92; // 只提示 3 个月内的取现
+const shortDate = (s) => `${Number(s.slice(5, 7))}月${Number(s.slice(8))}日`;
+
+/** 双人账本里每人最近一次取现（旧版本记的也算），新的在前 */
+function recentWithdrawals() {
+  const since = dateFromAgo(CASH_LOOKBACK);
+  const last = {};
+  for (const r of live()) {
+    if (r.category !== 'cash' || r.date < since) continue;
+    const cur = last[r.payer];
+    if (!cur || byNewest(r, cur) < 0) last[r.payer] = r;
+  }
+  return Object.values(last).sort(byNewest);
+}
+
+function cashArea(d) {
+  if (draftKind(d) !== 'out' || d.category === 'cash' || d.mode === 'rule') return '';
+  const chip = `<button class="cash-chip ${d.cash ? 'on' : ''}" data-action="cash">💵 现金</button>`;
+  const ws = d.cash && d.book === 'couple' ? recentWithdrawals() : [];
+  const hint = ws.length
+    ? `<span class="cash-hint">最近取现</span>${ws
+        .map((r) => `<button class="sug ${r.payer === d.payer ? 'on' : ''}" data-action="cash-who" data-v="${r.payer}">${nm(r.payer)} ${shortDate(r.date)} ${money(r.amount, r.currency)}</button>`)
+        .join('')}`
+    : '';
+  return `<div class="cash-row">${chip}${hint}</div>`;
+}
+
+function refreshCash() {
+  const el = $('#cash-area');
+  if (el && ui.draft) el.innerHTML = cashArea(ui.draft);
+}
+
+/** 弹层顶上的 我 / TA（支出 / 收入）切换和保存按钮换成 v 的颜色 */
+function paintWho(v) {
+  document.querySelectorAll('.payer-switch button').forEach((b) => (b.className = b.dataset.v === v ? `on ${v}` : ''));
+  $('.sheet-actions .primary').className = `primary ${v}`;
+}
+
 function whoSwitch(d) {
   const opts = d.book === 'mine' ? ['out', 'in'].map((k) => [k, KIND_NAME[k]]) : ['me', 'ta'].map((p) => [p, nm(p)]);
   const cur = accentOf(d);
@@ -1365,6 +1438,7 @@ function renderSheet(animate = false) {
           <input id="f-amount" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${esc(d.amountText)}" />
         </div>
         <div class="conv" id="conv">${convText()}</div>
+        <div id="cash-area">${cashArea(d)}</div>
         <div id="cat-area">${catGrid(d)}</div>
         ${isRule ? ruleBlock(d) : dateBlock(d)}
         <div class="note-sugs" id="note-sugs">${noteSugsHtml(d)}</div>
@@ -1419,6 +1493,7 @@ function saveDraft() {
       startMonth: d.startMonth || (d.startNext ? monthShift(thisMonth(), 1) : thisMonth()),
       createdAt: d.createdAt || now,
     };
+    withFlags(rule, cashFlags(d, rules.find((r) => r.id === rule.id)));
     const i = rules.findIndex((r) => r.id === rule.id);
     if (i >= 0) rules[i] = rule;
     else rules.push(rule);
@@ -1431,7 +1506,8 @@ function saveDraft() {
   }
 
   const list = BOOK[d.book].records();
-  const rec = { ...(d.isNew ? {} : list.find((r) => r.id === d.id)), id: d.id || uid(), ...common, date: d.date, createdAt: d.createdAt || now };
+  const orig = d.isNew ? null : list.find((r) => r.id === d.id);
+  const rec = withFlags({ ...orig, id: d.id || uid(), ...common, date: d.date, createdAt: d.createdAt || now }, cashFlags(d, orig));
   const i = list.findIndex((r) => r.id === rec.id);
   if (i >= 0) list[i] = rec;
   else list.push(rec);
@@ -1462,9 +1538,10 @@ function syncToCouple() {
   if (!confirm(move ? '把这笔移到双人账本，记为「我付」？个人账本里仍然会算这笔。' : '复制一份到双人账本，记为「我付」？')) return;
   const now = Date.now();
   const fields = { amount, currency: d.currency, category: d.category, note: (d.note || '').trim(), date: d.date };
-  state.records.push({ id: uid(), ...fields, payer: 'me', createdAt: now, updatedAt: now });
   const r = state.mine.find((x) => x.id === d.id);
-  if (r) Object.assign(r, move ? { deleted: true } : fields, { updatedAt: now });
+  const flags = cashFlags(d, r);
+  state.records.push(withFlags({ id: uid(), ...fields, payer: 'me', createdAt: now, updatedAt: now }, flags));
+  if (r) withFlags(Object.assign(r, move ? { deleted: true } : fields, { updatedAt: now }), move ? {} : flags);
   save();
   closeSheet();
   render();
@@ -2031,11 +2108,27 @@ document.addEventListener('click', (e) => {
       } else {
         d.payer = v;
       }
-      el.parentElement.querySelectorAll('button').forEach((b) => (b.className = b === el ? `on ${v}` : ''));
-      $('.sheet-actions .primary').className = `primary ${v}`;
+      paintWho(v);
+      refreshCash();
       refreshSugs();
       break;
     }
+    case 'cash': {
+      d.cash = !d.cash;
+      // 勾上现金：付款人换成最近取现的人，不对的话点提示里的另一个人或上面的 我 / TA
+      const w = d.cash && d.book === 'couple' ? recentWithdrawals()[0] : null;
+      if (w && w.payer !== d.payer) {
+        d.payer = w.payer;
+        paintWho(w.payer);
+      }
+      refreshCash();
+      break;
+    }
+    case 'cash-who':
+      d.payer = el.dataset.v;
+      paintWho(d.payer);
+      refreshCash();
+      break;
     case 'currency':
       d.currency = d.currency === 'CAD' ? 'CNY' : 'CAD';
       el.innerHTML = `${SYM[d.currency]}<small>${d.currency === 'CAD' ? '加币' : '人民币'}</small>`;
@@ -2049,6 +2142,7 @@ document.addEventListener('click', (e) => {
       } else {
         el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el));
       }
+      refreshCash();
       refreshSugs();
       break;
     case 'note-pick':
@@ -2361,7 +2455,7 @@ document.addEventListener('keydown', (e) => {
 /** 本月汇总交给原生的小组件（金额是分，已换算成加币） */
 function widgetData() {
   const m = thisMonth();
-  const inMonth = (r) => !r.deleted && r.date.startsWith(m);
+  const inMonth = (r) => counted(r) && r.date.startsWith(m);
   const mine = { out: 0, in: 0 };
   for (const r of mineView()) if (inMonth(r)) mine[r.kind === 'in' ? 'in' : 'out'] += cad(r);
   const couple = { me: 0, ta: 0, prevGap: gapOf(monthShift(m, -1), m), allGap: gapOf(null, m) };
