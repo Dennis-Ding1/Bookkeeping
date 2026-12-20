@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 桌面小组件 4x2（双人账本）
-     主：本月我和 TA 各付多少，多付的一方下面是本月多付的金额
+     主：本月我和 TA 各付多少（名字后面是付出占比），付出多的一方下面是本月的差额，
+         再下面一条比例条，和 App 首页一样（比例条是 Java 画好的图片）
      次：右边一列「上月累计」「全部累计」
      下面两个按钮直接打开记账 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -46,72 +47,118 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:orientation="vertical">
-            <TextView
-                android:id="@+id/w_left_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:maxLines="1"
-                android:text="我"
-                android:textColor="#3b7cf0"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-            <TextView
-                android:id="@+id/w_left"
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="28dp"
-                android:autoSizeMaxTextSize="21sp"
-                android:autoSizeMinTextSize="13sp"
-                android:autoSizeTextType="uniform"
-                android:gravity="center_vertical"
-                android:maxLines="1"
-                android:text="$0.00"
-                android:textColor="#1d2130"
-                android:textStyle="bold" />
-            <TextView
-                android:id="@+id/w_left_gap"
-                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:maxLines="1"
-                android:text=""
-                android:textColor="#3b7cf0"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
-            <TextView
-                android:id="@+id/w_right_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:maxLines="1"
-                android:text="TA"
-                android:textColor="#ec5a96"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-            <TextView
-                android:id="@+id/w_right"
+                android:orientation="horizontal">
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+                        <TextView
+                            android:id="@+id/w_left_label"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:maxLines="1"
+                            android:text="我"
+                            android:textColor="#3b7cf0"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                        <TextView
+                            android:id="@+id/w_left_pct"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginLeft="4dp"
+                            android:maxLines="1"
+                            android:text=""
+                            android:textColor="#7a8095"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+                    <TextView
+                        android:id="@+id/w_left"
+                        android:layout_width="match_parent"
+                        android:layout_height="28dp"
+                        android:autoSizeMaxTextSize="21sp"
+                        android:autoSizeMinTextSize="13sp"
+                        android:autoSizeTextType="uniform"
+                        android:gravity="center_vertical"
+                        android:maxLines="1"
+                        android:text="$0.00"
+                        android:textColor="#1d2130"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/w_left_gap"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:maxLines="1"
+                        android:text=""
+                        android:textColor="#3b7cf0"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+                        <TextView
+                            android:id="@+id/w_right_label"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:maxLines="1"
+                            android:text="TA"
+                            android:textColor="#ec5a96"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                        <TextView
+                            android:id="@+id/w_right_pct"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginLeft="4dp"
+                            android:maxLines="1"
+                            android:text=""
+                            android:textColor="#7a8095"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+                    <TextView
+                        android:id="@+id/w_right"
+                        android:layout_width="match_parent"
+                        android:layout_height="28dp"
+                        android:autoSizeMaxTextSize="21sp"
+                        android:autoSizeMinTextSize="13sp"
+                        android:autoSizeTextType="uniform"
+                        android:gravity="center_vertical"
+                        android:maxLines="1"
+                        android:text="$0.00"
+                        android:textColor="#1d2130"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/w_right_gap"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:maxLines="1"
+                        android:text=""
+                        android:textColor="#ec5a96"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+            <ImageView
+                android:id="@+id/w_ratio"
                 android:layout_width="match_parent"
-                android:layout_height="28dp"
-                android:autoSizeMaxTextSize="21sp"
-                android:autoSizeMinTextSize="13sp"
-                android:autoSizeTextType="uniform"
-                android:gravity="center_vertical"
-                android:maxLines="1"
-                android:text="$0.00"
-                android:textColor="#1d2130"
-                android:textStyle="bold" />
-            <TextView
-                android:id="@+id/w_right_gap"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:maxLines="1"
-                android:text=""
-                android:textColor="#ec5a96"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                android:layout_height="4dp"
+                android:layout_marginTop="5dp"
+                android:importantForAccessibility="no"
+                android:scaleType="fitXY" />
         </LinearLayout>
         <ImageView
             android:layout_width="1dp"

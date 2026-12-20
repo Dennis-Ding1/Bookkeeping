@@ -5,7 +5,13 @@ import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.RectF;
 import android.net.Uri;
 import android.widget.RemoteViews;
 import java.util.Calendar;
@@ -14,7 +20,9 @@ import org.json.JSONObject;
 
 /**
  * 桌面小组件的公共部分：数据由 App 算好后通过 LedgerWidgetPlugin 存进来，这里只负责画。
- * 存的数据：{ month: "2026-12", mine: {out, in}, couple: {me, ta, prevGap, allGap}, names: {me, ta}, colors: {me, ta, out, in} }，金额是分。
+ * 存的数据：{ month: "2026-12", mine: {out, in}, couple: {me, ta, shareMe, shareTa, gap, prevGap, allGap}, names: {me, ta}, colors: {me, ta, out, in} }，金额是分。
+ * couple.me / ta 是实际付的；shareMe / shareTa 是付出占比用的分量（只给对方的算两倍）；
+ * gap / prevGap / allGap 是本月、上月累计、全部累计的差额（要扯平还多出多少），都由 App 算好。
  * 到了新的月份而 App 还没打开过，就显示新月份、金额从 0 开始。
  */
 final class LedgerWidgets {
@@ -142,12 +150,20 @@ final class LedgerWidgets {
         if (!small) {
             v.setTextViewText(R.id.w_title, monthLabel());
             v.setTextViewText(R.id.w_total, money(me + ta));
-            // 本月谁多付：写在多付那一方的金额下面
-            long gap = me - ta;
+            // 本月差额（和 App 首页「本月」那行一样）：写在付出多的一方的金额下面
+            long gap = has(d, "gap") ? amount(d, "couple", "gap") : me - ta;
             v.setTextViewText(R.id.w_left_gap, gap > 0 ? "+" + money(gap) : "");
             v.setTextViewText(R.id.w_right_gap, gap < 0 ? "+" + money(-gap) : "");
             v.setTextColor(R.id.w_left_gap, cMe);
             v.setTextColor(R.id.w_right_gap, cTa);
+            // 付出占比：只给对方的算两倍（App 算好的分量），没有记录时比例条两边一样长
+            long sMe = has(d, "shareMe") ? amount(d, "couple", "shareMe") : me;
+            long sTa = has(d, "shareTa") ? amount(d, "couple", "shareTa") : ta;
+            long sum = sMe + sTa;
+            double pm = sum > 0 ? sMe * 100.0 / sum : 50;
+            v.setTextViewText(R.id.w_left_pct, sum > 0 ? Math.round(pm) + "%" : "");
+            v.setTextViewText(R.id.w_right_pct, sum > 0 ? Math.round(100 - pm) + "%" : "");
+            v.setImageViewBitmap(R.id.w_ratio, ratioBar(pm / 100, cMe, cTa));
             long[] cum = cumulativeGaps(d);
             setGap(v, R.id.w_cum1, cum[0], cMe, cTa);
             setGap(v, R.id.w_cum2, cum[1], cMe, cTa);
@@ -168,14 +184,49 @@ final class LedgerWidgets {
         return v;
     }
 
-    /** 只写金额，颜色表示谁多付；持平是灰色 $0.00 */
+    /** 旧版本 App 存的数据没有 gap / shareMe / shareTa，这时退回用实际付的金额 */
+    private static boolean has(JSONObject d, String key) {
+        JSONObject c = d.optJSONObject("couple");
+        return c != null && c.has(key);
+    }
+
+    /**
+     * 比例条：左边 left（0 到 1）是我的颜色，右边是 TA 的颜色，中间留一道缝，两头圆角。
+     * RemoteViews 不能动态改宽度比例，所以直接画成图片，ImageView 横向拉满。
+     */
+    private static Bitmap ratioBar(double left, int cLeft, int cRight) {
+        final int w = 600, h = 12;
+        final float r = h / 2f, seam = 3f;
+        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        RectF all = new RectF(0, 0, w, h);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(cRight);
+        c.drawRoundRect(all, r, r, p);
+        float split = (float) (w * Math.max(0, Math.min(1, left)));
+        if (split > 0) {
+            c.save();
+            c.clipRect(0, 0, split, h);
+            p.setColor(cLeft);
+            c.drawRoundRect(all, r, r, p);
+            c.restore();
+        }
+        if (split > 0 && split < w) {
+            Paint clear = new Paint();
+            clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+            c.drawRect(split - seam / 2, 0, split + seam / 2, h, clear);
+        }
+        return b;
+    }
+
+    /** 只写金额，颜色表示谁付出多；持平是灰色 $0.00 */
     private static void setGap(RemoteViews v, int id, long gap, int cMe, int cTa) {
         v.setTextViewText(id, money(Math.abs(gap)));
         v.setTextColor(id, gap > 0 ? cMe : gap < 0 ? cTa : Color.parseColor("#7a8095"));
     }
 
     /**
-     * { 上月累计, 全部累计 }（我比 TA 多付多少，负数是 TA 多付）。
+     * { 上月累计, 全部累计 }（要扯平我还多出多少，负数是 TA 多出；和 App 首页一样）。
      * 跨月了而 App 还没打开：没有新记录，全部累计不变；
      * 存的那个月正好是上个月，它的差额就成了新的「上月累计」，否则是 0。
      */
@@ -188,7 +239,8 @@ final class LedgerWidgets {
         Calendar prev = Calendar.getInstance();
         prev.add(Calendar.MONTH, -1);
         String prevMonth = String.format(Locale.US, "%04d-%02d", prev.get(Calendar.YEAR), prev.get(Calendar.MONTH) + 1);
-        long last = prevMonth.equals(stored) ? c.optLong("me", 0) - c.optLong("ta", 0) : 0;
+        long monthGap = c.has("gap") ? c.optLong("gap", 0) : c.optLong("me", 0) - c.optLong("ta", 0);
+        long last = prevMonth.equals(stored) ? monthGap : 0;
         return new long[] { last, all };
     }
 }

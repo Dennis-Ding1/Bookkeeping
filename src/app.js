@@ -17,13 +17,14 @@ const SecureStore = registerPlugin('SecureStore');
  *   双人账本 couple   records / recurring
  *       每条是一笔支出：谁付的（payer）、金额、币种、分类、日期。
  *       默认是两个人一起用的；forOther: true 是付款人只给另一个人买的。
- *       金额照实际算，首页的百分比和比例条（付出占比）里这种支出算两倍。
+ *       金额照实际算；付出占比（百分比、比例条）里这种支出算两倍；
+ *       三行差额是要扯平还差多少：一起用的算一半，只给对方的算全部（见 spanOf）。
  *   个人账本 mine     mine / mineRecurring
  *       每条是一笔支出或收入（kind: out / in），没有 payer。
  *
  * 现金（两个账本一样）：
  *   取现（分类 cash，withdraw: true）只记下谁取了现金，不算支出：
- *   总额、差额、统计、小组件都不算它，列表里灰着显示。
+ *   总额、差额、统计、小组件都不算它，列表里灰着显示。双人账本里我取的现金也会出现在个人账本里。
  *   用现金买东西照常记一笔支出，勾上「现金」（cash: true），双人账本会提示最近谁取过现金。
  *   旧版本记的取现没有 withdraw 标记，当时就算作支出，现在仍然算，免得以前的月份变少。
  *
@@ -393,11 +394,11 @@ const ui = {
 const live = () => state.records.filter((r) => !r.deleted);
 const inMonth = (r) => ui.month === 'all' || r.date.slice(0, 7) === ui.month;
 
-/** 个人账本看到的全部记录：自己记的 + 双人账本里我付的（双人账本的取现不带过来） */
+/** 个人账本看到的全部记录：自己记的 + 双人账本里我付的（我取的现金也带过来，和双人一样不算钱） */
 function mineView() {
   const own = state.mine.filter((r) => !r.deleted);
   if (!state.settings.syncMine) return own;
-  const shared = state.records.filter((r) => counted(r) && r.payer === 'me').map((r) => ({ ...r, kind: 'out', fromCouple: true }));
+  const shared = state.records.filter((r) => !r.deleted && r.payer === 'me').map((r) => ({ ...r, kind: 'out', fromCouple: true }));
   return own.concat(shared);
 }
 
@@ -518,28 +519,31 @@ function renderHome() {
 }
 
 /**
- * 差额（谁多付了多少），三行：本月、上月累计（上月 + 本月）、全部累计（到本月为止）。
- * 每行一条从中线往外长的条：我多付往左（我的颜色），TA 多付往右。
- * 长度 = 差额 ÷ 这段时间两人一共花的：两人付得一样长度是 0，全是一个人付的才顶到头。
+ * 差额，三行：本月、上月累计（上月 + 本月）、全部累计（到本月为止）。
+ * 金额是要扯平还差多少：一起用的两人各一半，只给对方的全算对方的。
+ *   我付一起用的 S：我多出 S/2；我付只给 TA 的 X：我多出 X。TA 付的反过来。
+ *   也就是（我的付出分量 − TA 的付出分量）÷ 2，分量和首页百分比是同一个（shareOf）。
+ * 每行一条从中线往外长的条：我多出往左（我的颜色），TA 多出往右。
+ * 长度 = 差额 ÷ 全是一个人付时的差额：两人付出一样长度是 0，全是一个人付的才顶到头。
  */
-/** 这几个月里我比 TA 多付了多少（负数是 TA 多付）；from 为空就从头算 */
+/** 这几个月里要扯平我还多出多少（负数是 TA 多出）；from 为空就从头算 */
 function gapOf(from, to) {
   return spanOf(from, to)[0];
 }
 
-/** [差额, 两人一共付了多少] */
+/** [差额, 差额最多能到多少（全是一个人付的时候）] */
 function spanOf(from, to) {
-  let g = 0;
+  let d = 0;
   let t = 0;
   for (const r of state.records) {
     if (!counted(r)) continue;
     const m = r.date.slice(0, 7);
     if ((!from || m >= from) && m <= to) {
-      g += r.payer === 'me' ? cad(r) : -cad(r);
-      t += cad(r);
+      d += r.payer === 'me' ? shareOf(r) : -shareOf(r);
+      t += shareOf(r);
     }
   }
-  return [g, t];
+  return [Math.sign(d) * Math.round(Math.abs(d) / 2), t / 2];
 }
 
 function gapHtml() {
@@ -2491,14 +2495,21 @@ document.addEventListener('keydown', (e) => {
 });
 
 /* ---------- 桌面小组件 ---------- */
-/** 本月汇总交给原生的小组件（金额是分，已换算成加币） */
+/** 本月汇总交给原生的小组件（金额是分，已换算成加币）。
+ *  couple：me / ta 实际付的；gap / prevGap / allGap 和首页三行差额一样；
+ *  shareMe / shareTa 是占比用的付出分量（只给对方的算两倍） */
 function widgetData() {
   const m = thisMonth();
   const inMonth = (r) => counted(r) && r.date.startsWith(m);
   const mine = { out: 0, in: 0 };
   for (const r of mineView()) if (inMonth(r)) mine[r.kind === 'in' ? 'in' : 'out'] += cad(r);
-  const couple = { me: 0, ta: 0, prevGap: gapOf(monthShift(m, -1), m), allGap: gapOf(null, m) };
-  for (const r of state.records) if (inMonth(r)) couple[r.payer === 'ta' ? 'ta' : 'me'] += cad(r);
+  const couple = { me: 0, ta: 0, shareMe: 0, shareTa: 0, gap: gapOf(m, m), prevGap: gapOf(monthShift(m, -1), m), allGap: gapOf(null, m) };
+  for (const r of state.records) {
+    if (!inMonth(r)) continue;
+    const ta = r.payer === 'ta';
+    couple[ta ? 'ta' : 'me'] += cad(r);
+    couple[ta ? 'shareTa' : 'shareMe'] += shareOf(r);
+  }
   return { month: m, mine, couple, names: { me: state.settings.names.me || '我', ta: state.settings.names.ta || 'TA' }, colors: { ...state.settings.colors } };
 }
 let widgetTimer;
