@@ -157,15 +157,22 @@ input { font: inherit; color: inherit; user-select: text; }
 .cur { display: flex; flex-direction: column; align-items: center; min-width: 52px; padding: 4px 6px; border-radius: 10px; background: var(--bg); font-size: 22px; font-weight: 700; line-height: 1.1; }
 .cur small { font-size: 10px; font-weight: 400; color: var(--sub); }
 .amount input { flex: 1; min-width: 0; border: 0; outline: 0; font-size: 36px; font-weight: 700; background: none; font-variant-numeric: tabular-nums; }
-.conv { min-height: 18px; font-size: 12px; color: var(--sub); padding: 4px 2px 0; }
+.conv { min-height: 18px; font-size: 12px; color: var(--sub); padding: 4px 2px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 
-/* 现金：勾选「现金」+ 最近取现；取现在列表里灰着显示 */
-.cash-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 0; }
-.cash-chip { flex: none; padding: 6px 12px; border-radius: 99px; background: var(--bg); color: var(--sub); font-size: 13px; border: 1.5px solid transparent; }
-.cash-chip.on { border-color: var(--accent); color: var(--text); font-weight: 600; }
-.cash-chip:active { transform: scale(0.96); }
-.cash-hint { font-size: 12px; color: var(--sub); margin: 0 2px 0 4px; }
-.cash-row .sug { padding: 5px 10px; font-size: 12px; }
+/* 现金：金额右边的按钮（和币种按钮对称）+ 金额下面一行最近取现；取现在列表里灰着显示 */
+#cash-slot:empty, #conv:empty { display: none; }
+.cash-btn { display: flex; flex-direction: column; align-items: center; min-width: 52px; padding: 4px 6px; border-radius: 10px; background: var(--bg); border: 1.5px solid transparent; line-height: 1.1; }
+.cash-btn span { font-size: 20px; filter: grayscale(1); opacity: 0.45; }
+.cash-btn small { font-size: 10px; color: var(--sub); }
+.cash-btn.on { border-color: var(--accent); background: var(--card); }
+.cash-btn.on span { filter: none; opacity: 1; }
+.cash-btn.on small { color: var(--text); font-weight: 600; }
+.cash-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cash-hint:empty { display: none; }
+.wd { padding: 4px 11px; border-radius: 99px; background: var(--bg); color: var(--sub); font-size: 13px; font-variant-numeric: tabular-nums; }
+.wd:active { transform: scale(0.96); }
+.wd.on.me { background: var(--me-soft); color: var(--me); font-weight: 600; }
+.wd.on.ta { background: var(--ta-soft); color: var(--ta); font-weight: 600; }
 .row.withdraw .row-icon { opacity: 0.55; }
 .row.withdraw .row-title, .row.withdraw .row-amt { color: var(--sub); font-weight: 400; }
 

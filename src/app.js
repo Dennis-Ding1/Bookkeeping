@@ -1359,7 +1359,9 @@ function centerStrip(id = 'strip') {
 /* 现金：支出可以勾「现金」，双人账本顺便列出最近谁取过现金，免得忘了钱是谁的 */
 
 const CASH_LOOKBACK = 92; // 只提示 3 个月内的取现
-const shortDate = (s) => `${Number(s.slice(5, 7))}月${Number(s.slice(8))}日`;
+const shortDate = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8))}`;
+/** 取现都是整数，提示里不带 .00 */
+const wholeMoney = (cents, cur) => (cents % 100 ? money(cents, cur) : `${SYM[cur]}${(cents / 100).toLocaleString('zh-CN')}`);
 
 /** 双人账本里每人最近一次取现（旧版本记的也算），新的在前 */
 function recentWithdrawals() {
@@ -1373,21 +1375,29 @@ function recentWithdrawals() {
   return Object.values(last).sort(byNewest);
 }
 
-function cashArea(d) {
-  if (draftKind(d) !== 'out' || d.category === 'cash' || d.mode === 'rule') return '';
-  const chip = `<button class="cash-chip ${d.cash ? 'on' : ''}" data-action="cash">💵 现金</button>`;
-  const ws = d.cash && d.book === 'couple' ? recentWithdrawals() : [];
-  const hint = ws.length
-    ? `<span class="cash-hint">最近取现</span>${ws
-        .map((r) => `<button class="sug ${r.payer === d.payer ? 'on' : ''}" data-action="cash-who" data-v="${r.payer}">${nm(r.payer)} ${shortDate(r.date)} ${money(r.amount, r.currency)}</button>`)
-        .join('')}`
-    : '';
-  return `<div class="cash-row">${chip}${hint}</div>`;
+const canCash = (d) => draftKind(d) === 'out' && d.category !== 'cash' && d.mode !== 'rule';
+
+/** 金额那一行右边的现金按钮，和左边的币种按钮对称 */
+function cashBtn(d) {
+  if (!canCash(d)) return '';
+  return `<button class="cash-btn ${d.cash ? 'on' : ''}" data-action="cash"><span>💵</span><small>现金</small></button>`;
+}
+
+/** 勾了现金：金额下面那行小字列出最近取现，点一下换付款人 */
+function cashHint(d) {
+  if (!canCash(d) || !d.cash || d.book !== 'couple') return '';
+  const ws = recentWithdrawals();
+  if (!ws.length) return '';
+  return `最近取现${ws
+    .map((r) => `<button class="wd ${r.payer === d.payer ? 'on ' + r.payer : ''}" data-action="cash-who" data-v="${r.payer}">${nm(r.payer)} ${shortDate(r.date)} ${wholeMoney(r.amount, r.currency)}</button>`)
+    .join('')}`;
 }
 
 function refreshCash() {
-  const el = $('#cash-area');
-  if (el && ui.draft) el.innerHTML = cashArea(ui.draft);
+  const d = ui.draft;
+  if (!d || !$('#cash-slot')) return;
+  $('#cash-slot').innerHTML = cashBtn(d);
+  $('#cash-hint').innerHTML = cashHint(d);
 }
 
 /** 弹层顶上的 我 / TA（支出 / 收入）切换和保存按钮换成 v 的颜色 */
@@ -1436,9 +1446,9 @@ function renderSheet(animate = false) {
         <div class="amount">
           <button class="cur" data-action="currency">${SYM[d.currency]}<small>${d.currency === 'CAD' ? '加币' : '人民币'}</small></button>
           <input id="f-amount" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${esc(d.amountText)}" />
+          <span id="cash-slot">${cashBtn(d)}</span>
         </div>
-        <div class="conv" id="conv">${convText()}</div>
-        <div id="cash-area">${cashArea(d)}</div>
+        <div class="conv"><span id="conv">${convText()}</span><span class="cash-hint" id="cash-hint">${cashHint(d)}</span></div>
         <div id="cat-area">${catGrid(d)}</div>
         ${isRule ? ruleBlock(d) : dateBlock(d)}
         <div class="note-sugs" id="note-sugs">${noteSugsHtml(d)}</div>
