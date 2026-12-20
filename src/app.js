@@ -16,6 +16,8 @@ const SecureStore = registerPlugin('SecureStore');
  * 两个账本：
  *   双人账本 couple   records / recurring
  *       每条是一笔支出：谁付的（payer）、金额、币种、分类、日期。
+ *       默认是两个人一起用的；forOther: true 是付款人只给另一个人买的。
+ *       金额照实际算，首页的百分比和比例条（付出占比）里这种支出算两倍。
  *   个人账本 mine     mine / mineRecurring
  *       每条是一笔支出或收入（kind: out / in），没有 payer。
  *
@@ -230,19 +232,24 @@ const cad = (r) => (r.currency === 'CNY' ? Math.round(r.amount / state.settings.
 const isWithdraw = (r) => r.withdraw === true;
 const counted = (r) => !r.deleted && !isWithdraw(r);
 
+/** 两人占比里的分量：只给对方买的算两倍，一起用的算一倍（金额本身照实际算） */
+const shareOf = (r) => cad(r) * (r.forOther ? 2 : 1);
+
 /**
- * 保存时的现金标记。分类是取现 → 记为取现（不算钱）；
+ * 保存时的标记。分类是取现 → 记为取现（不算钱）；
  * 只有一种例外：本来就是旧版本记的取现（当时算了支出），改金额日期也保持原样。
  * 现金付只对支出有意义，取现本身不用勾。
+ * 只给对方（forOther）只在双人账本：付款人给另一个人买的，另一个人自己用。
  */
-function cashFlags(d, orig) {
+function recFlags(d, orig) {
   const legacy = orig && orig.category === 'cash' && !isWithdraw(orig);
   const withdraw = d.category === 'cash' && draftKind(d) === 'out' && !legacy;
   const cash = !!d.cash && d.category !== 'cash' && draftKind(d) === 'out';
-  return { withdraw, cash };
+  const forOther = !!d.forOther && d.book === 'couple' && d.category !== 'cash';
+  return { withdraw, cash, forOther };
 }
 
-/** 去掉值为 false 的标记，记录里只留 withdraw: true / cash: true */
+/** 去掉值为 false 的标记，记录里只留 withdraw / cash / forOther: true */
 function withFlags(rec, flags) {
   for (const [k, v] of Object.entries(flags)) {
     if (v) rec[k] = true;
@@ -349,6 +356,7 @@ function fillRules(book) {
         category: rule.category,
         note: rule.note || '',
         ...(isWithdraw(rule) ? { withdraw: true } : {}),
+        ...(rule.forOther ? { forOther: true } : {}),
         createdAt: now,
         updatedAt: now,
       });
@@ -562,10 +570,16 @@ function gapHtml() {
 
 function renderCoupleHome() {
   const recs = live().filter(inMonth);
+  // 金额照实际付的算；百分比和比例条是付出占比，只给对方买的算两倍
   const paid = { me: 0, ta: 0 };
-  for (const r of recs) if (counted(r)) paid[r.payer] += cad(r);
+  const share = { me: 0, ta: 0 };
+  for (const r of recs) {
+    if (!counted(r)) continue;
+    paid[r.payer] += cad(r);
+    share[r.payer] += shareOf(r);
+  }
   const total = paid.me + paid.ta;
-  const pm = total ? (paid.me / total) * 100 : 50;
+  const pm = total ? (share.me / (share.me + share.ta)) * 100 : 50;
 
   const side = (p, pct) => `
     <button class="side ${p} ${ui.filter === p ? 'on' : ''} ${ui.filter && ui.filter !== p ? 'dim' : ''}" data-action="filter" data-p="${p}">
@@ -678,7 +692,7 @@ function renderRow(r) {
   const inMine = ui.book === 'mine';
   const book = inMine && !r.fromCouple ? 'mine' : 'couple';
   const tag = inMine ? (r.fromCouple ? '<span class="who-dot shared">双人</span>' : '') : `<span class="who-dot ${r.payer}">${nm(r.payer)}</span>`;
-  const subs = [r.recurringId && '每月固定', r.cash && '💵 现金'].filter(Boolean);
+  const subs = [r.recurringId && '每月固定', r.cash && '💵 现金', r.forOther && isPerson(r.payer) && `只给${nm(otherOf(r.payer))}`].filter(Boolean);
   return `<button class="row ${isWithdraw(r) ? 'withdraw' : ''}" data-action="edit" data-book="${book}" data-id="${esc(r.id)}">
     <span class="row-icon">${c.icon}</span>
     <span class="row-main"><span class="row-title">${esc(c.name)}${note}</span>${subs.length ? `<span class="row-sub">${subs.join(' · ')}</span>` : ''}</span>
@@ -1393,11 +1407,21 @@ function cashHint(d) {
     .join('')}`;
 }
 
-function refreshCash() {
+/** 双人账本顶上「我 / TA 付」后面的「只给 TA / 只给我」：给另一个人买的，占比里算两倍 */
+const otherOf = (p) => (p === 'me' ? 'ta' : 'me');
+function forBtn(d) {
+  if (d.book !== 'couple' || d.category === 'cash') return '';
+  const o = otherOf(d.payer);
+  return `<button class="for-btn ${d.forOther ? 'on ' + o : ''}" data-action="for-other">只给${nm(o)}</button>`;
+}
+
+/** 付款人、分类、现金变了以后，重画现金按钮、最近取现和「只给对方」 */
+function refreshFlags() {
   const d = ui.draft;
   if (!d || !$('#cash-slot')) return;
   $('#cash-slot').innerHTML = cashBtn(d);
   $('#cash-hint').innerHTML = cashHint(d);
+  $('#for-slot').innerHTML = forBtn(d);
 }
 
 /** 弹层顶上的 我 / TA（支出 / 收入）切换和保存按钮换成 v 的颜色 */
@@ -1439,6 +1463,7 @@ function renderSheet(animate = false) {
       <div class="sheet-head">
         ${whoSwitch(d)}
         <span class="sheet-title">${sheetTitle(d)}</span>
+        <span id="for-slot">${forBtn(d)}</span>
         ${!d.isNew && !isRule && d.book === 'mine' && d.kind === 'out' ? '<button class="head-link" data-action="to-couple">同步到双人</button>' : ''}
         <button class="icon-btn" data-action="close" aria-label="关闭">✕</button>
       </div>
@@ -1503,7 +1528,7 @@ function saveDraft() {
       startMonth: d.startMonth || (d.startNext ? monthShift(thisMonth(), 1) : thisMonth()),
       createdAt: d.createdAt || now,
     };
-    withFlags(rule, cashFlags(d, rules.find((r) => r.id === rule.id)));
+    withFlags(rule, recFlags(d, rules.find((r) => r.id === rule.id)));
     const i = rules.findIndex((r) => r.id === rule.id);
     if (i >= 0) rules[i] = rule;
     else rules.push(rule);
@@ -1517,7 +1542,7 @@ function saveDraft() {
 
   const list = BOOK[d.book].records();
   const orig = d.isNew ? null : list.find((r) => r.id === d.id);
-  const rec = withFlags({ ...orig, id: d.id || uid(), ...common, date: d.date, createdAt: d.createdAt || now }, cashFlags(d, orig));
+  const rec = withFlags({ ...orig, id: d.id || uid(), ...common, date: d.date, createdAt: d.createdAt || now }, recFlags(d, orig));
   const i = list.findIndex((r) => r.id === rec.id);
   if (i >= 0) list[i] = rec;
   else list.push(rec);
@@ -1549,7 +1574,7 @@ function syncToCouple() {
   const now = Date.now();
   const fields = { amount, currency: d.currency, category: d.category, note: (d.note || '').trim(), date: d.date };
   const r = state.mine.find((x) => x.id === d.id);
-  const flags = cashFlags(d, r);
+  const flags = recFlags(d, r);
   state.records.push(withFlags({ id: uid(), ...fields, payer: 'me', createdAt: now, updatedAt: now }, flags));
   if (r) withFlags(Object.assign(r, move ? { deleted: true } : fields, { updatedAt: now }), move ? {} : flags);
   save();
@@ -2119,7 +2144,7 @@ document.addEventListener('click', (e) => {
         d.payer = v;
       }
       paintWho(v);
-      refreshCash();
+      refreshFlags();
       refreshSugs();
       break;
     }
@@ -2131,13 +2156,17 @@ document.addEventListener('click', (e) => {
         d.payer = w.payer;
         paintWho(w.payer);
       }
-      refreshCash();
+      refreshFlags();
       break;
     }
+    case 'for-other':
+      d.forOther = !d.forOther;
+      refreshFlags();
+      break;
     case 'cash-who':
       d.payer = el.dataset.v;
       paintWho(d.payer);
-      refreshCash();
+      refreshFlags();
       break;
     case 'currency':
       d.currency = d.currency === 'CAD' ? 'CNY' : 'CAD';
@@ -2152,7 +2181,7 @@ document.addEventListener('click', (e) => {
       } else {
         el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el));
       }
-      refreshCash();
+      refreshFlags();
       refreshSugs();
       break;
     case 'note-pick':

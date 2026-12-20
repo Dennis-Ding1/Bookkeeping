@@ -8,6 +8,7 @@ A simple Android expense tracker with two books: a **couple book** that shows ho
 - **Personal book**: record expenses and income, see the monthly balance, filter by expense / income
 - **Couple expenses flow into the personal book**: anything recorded as "I paid" in the couple book also shows up as a personal expense (can be turned off in settings). It is a live view, not a copy, so edits and deletions stay in sync and nothing is counted twice
 - **Two big buttons**: tap "I paid" or "They paid" and the expense is recorded under that person
+- **Bought only for the other person**: tap 只给 TA / 只给我 at the top of the editor for something one person bought just for the other. Amounts stay as actually paid, but the home page percentages and split bar count it twice, since the other person uses all of it while shared expenses benefit both
 - **Who paid more, and the running balance**: the couple summary shows the gap for this month, for last month plus this month (上月累计), and for all months so far (全部累计); the color tells who paid more
 - **CAD first, RMB supported**: RMB expenses are converted to CAD for totals (default rate 1 : 4.8, adjustable)
 - **Cash**: a withdrawal (取现) is only a note of who took cash out and is left out of every total, gap, chart and widget; record cash purchases as normal expenses and tick 现金. In the couple book, ticking 现金 shows who withdrew cash recently and switches the payer to them. Withdrawals recorded before v1.9.0 still count as spending, so past months don't change. Works the same in both books

@@ -173,6 +173,12 @@ input { font: inherit; color: inherit; user-select: text; }
 .wd:active { transform: scale(0.96); }
 .wd.on.me { background: var(--me-soft); color: var(--me); font-weight: 600; }
 .wd.on.ta { background: var(--ta-soft); color: var(--ta); font-weight: 600; }
+/* 双人账本顶上「只给 TA / 只给我」，选中用对方的颜色 */
+#for-slot:empty { display: none; }
+.for-btn { flex: none; padding: 6px 12px; border-radius: 99px; background: var(--bg); color: var(--sub); font-size: 13px; white-space: nowrap; }
+.for-btn.on.me { background: var(--me-soft); color: var(--me); font-weight: 600; }
+.for-btn.on.ta { background: var(--ta-soft); color: var(--ta); font-weight: 600; }
+.for-btn:active { transform: scale(0.96); }
 .row.withdraw .row-icon { opacity: 0.55; }
 .row.withdraw .row-title, .row.withdraw .row-amt { color: var(--sub); font-weight: 400; }
 
